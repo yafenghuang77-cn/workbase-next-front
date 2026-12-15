@@ -19,8 +19,14 @@
       }
     ],
     "paths": {
-      "@/*": ["../src/*"]
-    }
+      "@/*": ["./src/*"]
+    },
+    "exactOptionalPropertyTypes": true,
+    "noImplicitReturns": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true
   },
   "include": [
     "next-env.d.ts",

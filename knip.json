@@ -1,0 +1,6 @@
+{
+  "$schema": "./node_modules/knip/schema.json",
+  "ignore": [".agents/**"],
+  "ignoreExportsUsedInFile": true,
+  "ignoreIssues": { "src/generated/**": ["exports", "types"] }
+}

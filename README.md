@@ -1,3 +1,7 @@
+# Workbase Next Front
+
+[前端开发规范](docs/前端规范.md) · 运行 `pnpm check` 检查代码、样式、文档、格式和类型。
+
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
 ## Getting Started

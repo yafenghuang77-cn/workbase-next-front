@@ -1,0 +1,18 @@
+{
+  "ignores": [
+    "**/node_modules/**",
+    ".agents/**",
+    ".claude/**",
+    ".husky/**",
+    "next-env.d.ts",
+    ".next/**",
+    "coverage/**",
+    "out/**",
+    "build/**",
+    "playwright-report/**",
+    "test-results/**",
+    "src/generated/**",
+    ".cache/**",
+    "AGENTS.md",
+  ],
+}
