@@ -3,7 +3,7 @@
  * 统一处理和格式化 HTTP 错误
  */
 
-import { HttpError } from '@/models/http';
+import { HttpError, TimeoutError } from '@/models/http';
 
 import { httpEvents } from './events';
 
@@ -11,8 +11,12 @@ import { httpEvents } from './events';
  * 判断是否为网络错误
  */
 export function isNetworkError(error: Error): boolean {
+  const message = error.message.toLowerCase();
   return (
-    error.message === 'Network Error' || (typeof navigator !== 'undefined' && !navigator.onLine)
+    message.includes('network') ||
+    message.includes('fetch') ||
+    message.includes('failed to fetch') ||
+    (typeof navigator !== 'undefined' && !navigator.onLine)
   );
 }
 
@@ -20,14 +24,18 @@ export function isNetworkError(error: Error): boolean {
  * 判断是否为超时错误
  */
 export function isTimeoutError(error: Error): boolean {
-  return error.name === 'AbortError';
+  return (
+    error instanceof TimeoutError ||
+    error.name === 'TimeoutError' ||
+    (error.name === 'AbortError' && error.message.toLowerCase().includes('timeout'))
+  );
 }
 
 /**
  * 判断是否为取消错误
  */
 export function isCancelError(error: Error): boolean {
-  return error.name === 'AbortError';
+  return error.name === 'AbortError' && !isTimeoutError(error);
 }
 
 /**

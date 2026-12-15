@@ -7,7 +7,17 @@
  * 生成请求键
  */
 export function generateRequestKey(url: string, method: string, data?: unknown): string {
-  const dataKey = data ? JSON.stringify(data) : '';
+  let dataKey = '';
+
+  if (data) {
+    try {
+      dataKey = JSON.stringify(data);
+    } catch (_error) {
+      // 循环引用或无法序列化时使用对象类型作为降级
+      dataKey = `[${typeof data}]`;
+    }
+  }
+
   return `${method.toUpperCase()}:${url}:${dataKey}`;
 }
 

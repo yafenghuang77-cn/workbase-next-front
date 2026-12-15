@@ -201,8 +201,7 @@ class HttpEvents {
   /**
    * 触发事件（内部使用）
    */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  public emit(event: HttpEventType, data: any): void {
+  public emit<T = unknown>(event: HttpEventType, data: T): void {
     this.emitter.emit(event, data);
   }
 }

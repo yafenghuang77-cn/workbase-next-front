@@ -5,7 +5,7 @@
 
 import { env } from '@/config/env';
 import type { ApiResponse, RequestConfig, RequestMonitor } from '@/models/http';
-import { HttpError } from '@/models/http';
+import { HttpError, TimeoutError } from '@/models/http';
 
 import { deduplicationManager, generateRequestKey } from './deduplication';
 import { httpEvents } from './events';
@@ -186,19 +186,45 @@ export class HttpClient {
     let controller: AbortController;
 
     if (config.deduplicate !== false) {
-      deduplicationKey = generateRequestKey(url, method, config.data);
+      // 包含认证信息到去重 key 中
+      const authSuffix = config.skipAuth ? ':noauth' : ':auth';
+      deduplicationKey = generateRequestKey(url, method, config.data) + authSuffix;
       controller = deduplicationManager.checkAndCancel(deduplicationKey);
     } else {
       controller = new AbortController();
     }
 
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
+    // 合并用户提供的 signal
+    let finalSignal: AbortSignal = controller.signal;
+    if (config.signal) {
+      // 创建组合 signal：任一 abort 都会触发
+      const signals = [controller.signal, config.signal];
+      if (typeof AbortSignal !== 'undefined' && 'any' in AbortSignal) {
+        // 使用现代浏览器的 AbortSignal.any()
+        finalSignal = (
+          AbortSignal as unknown as { any: (signals: AbortSignal[]) => AbortSignal }
+        ).any(signals);
+      } else {
+        // 降级：手动合并 signal
+        const mergedController = new AbortController();
+        const onAbort = () => mergedController.abort();
+
+        controller.signal.addEventListener('abort', onAbort);
+        config.signal.addEventListener('abort', onAbort);
+
+        finalSignal = mergedController.signal;
+      }
+    }
+
+    const timeoutId = setTimeout(() => {
+      controller.abort(new TimeoutError());
+    }, this.timeout);
 
     try {
       const fetchOptions: RequestInit = {
         method,
         headers,
-        signal: config.signal || controller.signal,
+        signal: finalSignal,
       };
 
       // 添加可选属性
@@ -254,8 +280,11 @@ export class HttpClient {
         throw error;
       }
 
-      // 网络错误
-      if (error instanceof TypeError) {
+      // 网络错误（检查是否为 fetch 相关的 TypeError）
+      if (
+        error instanceof TypeError &&
+        (error.message.includes('fetch') || error.message.includes('network'))
+      ) {
         const networkError = new HttpError('网络连接失败', {
           url,
           cause: error as Error,

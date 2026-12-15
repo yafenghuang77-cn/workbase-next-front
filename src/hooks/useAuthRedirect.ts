@@ -31,12 +31,13 @@ export function useAuthRedirect(config?: AuthRedirectConfig) {
   const router = useRouter();
   const loginPath = config?.loginPath ?? '/login';
   const clearToken = config?.clearToken ?? true;
+  const onUnauthorized = config?.onUnauthorized;
 
   useEffect(() => {
     const handleUnauthorized = () => {
       // 自定义处理
-      if (config?.onUnauthorized) {
-        config.onUnauthorized();
+      if (onUnauthorized) {
+        onUnauthorized();
         return;
       }
 
@@ -54,5 +55,5 @@ export function useAuthRedirect(config?: AuthRedirectConfig) {
     return () => {
       httpEvents.offUnauthorized(handleUnauthorized);
     };
-  }, [router, loginPath, clearToken, config]);
+  }, [router, loginPath, clearToken, onUnauthorized]);
 }

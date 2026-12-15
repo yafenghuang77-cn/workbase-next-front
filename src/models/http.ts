@@ -94,6 +94,17 @@ export class HttpError extends Error {
 }
 
 /**
+ * 超时错误类型
+ */
+export class TimeoutError extends Error {
+  constructor(message: string = 'Request timeout') {
+    super(message);
+    this.name = 'TimeoutError';
+    Object.setPrototypeOf(this, TimeoutError.prototype);
+  }
+}
+
+/**
  * HTTP 事件类型
  */
 export type HttpEventType =
