@@ -1,0 +1,87 @@
+/**
+ * 请求去重工具
+ * 防止短时间内发送重复请求
+ */
+
+/**
+ * 生成请求键
+ */
+export function generateRequestKey(url: string, method: string, data?: unknown): string {
+  const dataKey = data ? JSON.stringify(data) : '';
+  return `${method.toUpperCase()}:${url}:${dataKey}`;
+}
+
+/**
+ * 请求去重管理器
+ */
+class DeduplicationManager {
+  private static instance: DeduplicationManager;
+  private pendingRequests: Map<string, AbortController>;
+
+  private constructor() {
+    this.pendingRequests = new Map();
+  }
+
+  public static getInstance(): DeduplicationManager {
+    if (!DeduplicationManager.instance) {
+      DeduplicationManager.instance = new DeduplicationManager();
+    }
+    return DeduplicationManager.instance;
+  }
+
+  /**
+   * 检查并取消重复请求
+   * @returns 新的 AbortController
+   */
+  public checkAndCancel(key: string): AbortController {
+    // 如果存在相同的请求，取消它
+    const existing = this.pendingRequests.get(key);
+    if (existing) {
+      existing.abort();
+    }
+
+    // 创建新的控制器
+    const controller = new AbortController();
+    this.pendingRequests.set(key, controller);
+
+    return controller;
+  }
+
+  /**
+   * 完成请求，移除记录
+   */
+  public finish(key: string): void {
+    this.pendingRequests.delete(key);
+  }
+
+  /**
+   * 清空所有请求
+   */
+  public clear(): void {
+    this.pendingRequests.forEach((controller) => controller.abort());
+    this.pendingRequests.clear();
+  }
+
+  /**
+   * 获取待处理请求数量
+   */
+  public getPendingCount(): number {
+    return this.pendingRequests.size;
+  }
+
+  /**
+   * 重置单例（仅用于测试）
+   */
+  public static resetInstance(): void {
+    if (DeduplicationManager.instance) {
+      DeduplicationManager.instance.clear();
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
+    DeduplicationManager.instance = null as any;
+  }
+}
+
+/**
+ * 导出单例实例
+ */
+export const deduplicationManager = DeduplicationManager.getInstance();

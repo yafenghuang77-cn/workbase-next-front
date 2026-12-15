@@ -4,11 +4,14 @@
  */
 
 import { env } from '@/config/env';
-import type { ApiResponse, RequestConfig } from '@/models/http';
+import type { ApiResponse, RequestConfig, RequestMonitor } from '@/models/http';
 import { HttpError } from '@/models/http';
 
+import { deduplicationManager, generateRequestKey } from './deduplication';
 import { httpEvents } from './events';
 import { getGlobalHeaders, mergeHeaders } from './headers';
+import { logError, logRequest, logResponse } from './logger';
+import { createRequestMonitor, finishRequestMonitor } from './monitor';
 import { tokenManager } from './token';
 
 /**
@@ -54,6 +57,21 @@ export class HttpClient {
   private buildHeaders(config?: RequestConfig): Record<string, string> {
     const headers: Record<string, string> = { ...this.defaultHeaders };
 
+    // 添加环境标识
+    if (typeof process !== 'undefined' && process.env.NODE_ENV) {
+      headers['X-Environment'] = process.env.NODE_ENV;
+    }
+
+    // 添加应用版本（从 package.json）
+    if (typeof process !== 'undefined' && process.env['npm_package_version']) {
+      headers['X-App-Version'] = process.env['npm_package_version'];
+    }
+
+    // 添加语言标识（从 next-intl）
+    if (typeof window !== 'undefined' && document.documentElement.lang) {
+      headers['Accept-Language'] = document.documentElement.lang;
+    }
+
     // 添加 Token
     if (!config?.skipAuth && tokenManager.hasToken()) {
       const authHeader = tokenManager.getAuthHeader();
@@ -77,13 +95,29 @@ export class HttpClient {
   private async handleResponse<T>(
     response: Response,
     config?: RequestConfig,
+    monitor?: RequestMonitor,
   ): Promise<T | ApiResponse<T>> {
+    // 更新监控
+    if (monitor) {
+      finishRequestMonitor(monitor, response.status, response.ok);
+    }
+
     // 检查 HTTP 状态
     if (!response.ok) {
-      const error = new HttpError(`HTTP ${response.status}: ${response.statusText}`, {
+      const errorOptions: {
+        status: number;
+        url: string;
+        requestId?: string;
+      } = {
         status: response.status,
         url: response.url,
-      });
+      };
+
+      if (monitor?.requestId !== undefined) {
+        errorOptions.requestId = monitor.requestId;
+      }
+
+      const error = new HttpError(`HTTP ${response.status}: ${response.statusText}`, errorOptions);
 
       // 触发事件
       if (response.status === 401) {
@@ -103,10 +137,20 @@ export class HttpClient {
     // 检查业务状态码
     const isSuccess = config?.isSuccess ?? ((res: ApiResponse) => res.code === 0);
     if (!isSuccess(apiResponse)) {
-      const error = new HttpError(apiResponse.message || '请求失败', {
+      const errorOptions: {
+        code: number;
+        url: string;
+        requestId?: string;
+      } = {
         code: apiResponse.code,
         url: response.url,
-      });
+      };
+
+      if (monitor?.requestId !== undefined) {
+        errorOptions.requestId = monitor.requestId;
+      }
+
+      const error = new HttpError(apiResponse.message || '请求失败', errorOptions);
 
       if (!config?.skipErrorNotify) {
         httpEvents.emit('error', error);
@@ -129,14 +173,30 @@ export class HttpClient {
   public async request<T = unknown>(config: RequestConfig): Promise<T | ApiResponse<T>> {
     const url = this.buildURL(config.url || '');
     const headers = this.buildHeaders(config);
+    const method = config.method || 'GET';
 
-    // 创建 AbortController 用于超时控制
-    const controller = new AbortController();
+    // 创建监控对象
+    const monitor = createRequestMonitor(url, method);
+
+    // 添加 Request ID 到请求头
+    headers['X-Request-ID'] = monitor.requestId;
+
+    // 请求去重
+    let deduplicationKey: string | undefined;
+    let controller: AbortController;
+
+    if (config.deduplicate !== false) {
+      deduplicationKey = generateRequestKey(url, method, config.data);
+      controller = deduplicationManager.checkAndCancel(deduplicationKey);
+    } else {
+      controller = new AbortController();
+    }
+
     const timeoutId = setTimeout(() => controller.abort(), this.timeout);
 
     try {
       const fetchOptions: RequestInit = {
-        method: config.method || 'GET',
+        method,
         headers,
         signal: config.signal || controller.signal,
       };
@@ -158,12 +218,35 @@ export class HttpClient {
         }
       }
 
+      // 记录请求日志
+      logRequest(monitor, headers);
+
       const response = await fetch(url, fetchOptions);
       clearTimeout(timeoutId);
 
-      return await this.handleResponse<T>(response, config);
+      // 完成去重
+      if (deduplicationKey) {
+        deduplicationManager.finish(deduplicationKey);
+      }
+
+      const result = await this.handleResponse<T>(response, config, monitor);
+
+      // 记录成功响应日志
+      logResponse(monitor, response.status, result);
+
+      return result;
     } catch (error) {
       clearTimeout(timeoutId);
+
+      // 完成去重
+      if (deduplicationKey) {
+        deduplicationManager.finish(deduplicationKey);
+      }
+
+      // 记录错误日志
+      if (error instanceof Error) {
+        logError(monitor, error);
+      }
 
       // 处理取消错误
       if (error instanceof Error && error.name === 'AbortError') {
@@ -175,7 +258,7 @@ export class HttpClient {
       if (error instanceof TypeError) {
         const networkError = new HttpError('网络连接失败', {
           url,
-          cause: error,
+          cause: error as Error,
         });
         httpEvents.emit('network', networkError);
         httpEvents.emit('error', networkError);
