@@ -54,3 +54,18 @@ export {
 
 // 请求去重
 export { deduplicationManager, generateRequestKey } from './deduplication';
+
+// Mock 数据
+export { clearAllMocks, clearMock, mockManager, mockRequest } from './mock';
+
+// CSRF 防护
+export { addCsrfToken, getCsrfTokenFromCookie, needsCsrfToken } from './csrf';
+
+// 敏感信息脱敏
+export { maskHeaders, maskRequestBody, maskSensitiveData } from './security';
+
+// 请求队列与限流
+export { requestQueue } from './queue';
+
+// 熔断器
+export { circuitBreakerManager, CircuitState } from './circuit-breaker';
