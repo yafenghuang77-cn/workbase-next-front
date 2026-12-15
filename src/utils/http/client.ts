@@ -8,6 +8,7 @@ import type { ApiResponse, RequestConfig, RequestMonitor } from '@/models/http';
 import { HttpError, TimeoutError } from '@/models/http';
 
 import { deduplicationManager, generateRequestKey } from './deduplication';
+import { isTimeoutError } from './error';
 import { httpEvents } from './events';
 import { getGlobalHeaders, mergeHeaders } from './headers';
 import { logError, logRequest, logResponse } from './logger';
@@ -205,12 +206,14 @@ export class HttpClient {
           AbortSignal as unknown as { any: (signals: AbortSignal[]) => AbortSignal }
         ).any(signals);
       } else {
-        // 降级：手动合并 signal
+        // 降级：手动合并 signal，传递 abort reason
         const mergedController = new AbortController();
-        const onAbort = () => mergedController.abort();
+        const userSignal = config.signal; // 类型收窄
 
-        controller.signal.addEventListener('abort', onAbort);
-        config.signal.addEventListener('abort', onAbort);
+        controller.signal.addEventListener('abort', () =>
+          mergedController.abort(controller.signal.reason),
+        );
+        userSignal.addEventListener('abort', () => mergedController.abort(userSignal.reason));
 
         finalSignal = mergedController.signal;
       }
@@ -274,10 +277,18 @@ export class HttpClient {
         logError(monitor, error);
       }
 
-      // 处理取消错误
+      // 处理取消和超时错误
       if (error instanceof Error && error.name === 'AbortError') {
-        httpEvents.emit('cancel', undefined);
-        throw error;
+        if (error instanceof TimeoutError || isTimeoutError(error)) {
+          const timeoutError =
+            error instanceof HttpError ? error : new HttpError('请求超时', { url, cause: error });
+          httpEvents.emit('timeout', timeoutError);
+          httpEvents.emit('error', timeoutError);
+          throw timeoutError;
+        } else {
+          httpEvents.emit('cancel', undefined);
+          throw error;
+        }
       }
 
       // 网络错误（检查是否为 fetch 相关的 TypeError）
