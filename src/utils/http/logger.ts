@@ -1,7 +1,9 @@
 /**
  * 日志工具
- * 开发环境输出请求/响应日志，生产环境关闭
+ * 使用 pino 实现高性能结构化日志
  */
+
+import pino from 'pino';
 
 import type { RequestMonitor } from '@/models/http';
 
@@ -13,22 +15,48 @@ export function isDevelopment(): boolean {
 }
 
 /**
- * 日志颜色
+ * 判断是否为浏览器环境
  */
-const LogColors = {
-  request: '#1890ff',
-  success: '#52c41a',
-  error: '#ff4d4f',
-  warning: '#faad14',
-  info: '#13c2c2',
-} as const;
+function isBrowser(): boolean {
+  return typeof window !== 'undefined';
+}
 
 /**
- * 格式化日志样式
+ * 创建 pino logger 实例
  */
-function getLogStyle(color: string): string {
-  return `color: ${color}; font-weight: bold;`;
-}
+const createLogger = () => {
+  const baseOptions: pino.LoggerOptions = {
+    level: isDevelopment() ? 'debug' : 'info',
+  };
+
+  if (isBrowser()) {
+    return pino({
+      ...baseOptions,
+      browser: {
+        asObject: true,
+        serialize: true,
+      },
+    });
+  }
+
+  if (isDevelopment()) {
+    return pino({
+      ...baseOptions,
+      transport: {
+        target: 'pino-pretty',
+        options: {
+          colorize: true,
+          translateTime: 'SYS:standard',
+          ignore: 'pid,hostname',
+        },
+      },
+    });
+  }
+
+  return pino(baseOptions);
+};
+
+const logger = createLogger();
 
 /**
  * 记录请求日志
@@ -38,13 +66,16 @@ export function logRequest(monitor: RequestMonitor, headers?: Record<string, str
     return;
   }
 
-  console.group(`%c[Request] ${monitor.method} ${monitor.url}`, getLogStyle(LogColors.request));
-  console.log('Request ID:', monitor.requestId);
-  console.log('Start Time:', new Date(monitor.startTime).toISOString());
-  if (headers) {
-    console.log('Headers:', headers);
-  }
-  console.groupEnd();
+  logger.info(
+    {
+      requestId: monitor.requestId,
+      method: monitor.method,
+      url: monitor.url,
+      startTime: new Date(monitor.startTime).toISOString(),
+      headers,
+    },
+    `[Request] ${monitor.method} ${monitor.url}`,
+  );
 }
 
 /**
@@ -55,21 +86,23 @@ export function logResponse(monitor: RequestMonitor, status: number, data?: unkn
     return;
   }
 
-  const isSuccess = status >= 200 && status < 300;
-  const color = isSuccess ? LogColors.success : LogColors.error;
   const duration = monitor.duration ?? 0;
+  const isSuccess = status >= 200 && status < 300;
 
-  console.group(
-    `%c[Response] ${monitor.method} ${monitor.url} ${status} (${duration}ms)`,
-    getLogStyle(color),
+  const logFn = isSuccess ? logger.info : logger.error;
+
+  logFn(
+    {
+      requestId: monitor.requestId,
+      method: monitor.method,
+      url: monitor.url,
+      status,
+      duration,
+      success: isSuccess,
+      data: isDevelopment() ? data : undefined,
+    },
+    `[Response] ${monitor.method} ${monitor.url} ${status} (${duration}ms)`,
   );
-  console.log('Request ID:', monitor.requestId);
-  console.log('Duration:', `${duration}ms`);
-  console.log('Status:', status);
-  if (data !== undefined) {
-    console.log('Data:', data);
-  }
-  console.groupEnd();
 }
 
 /**
@@ -82,14 +115,20 @@ export function logError(monitor: RequestMonitor, error: Error): void {
 
   const duration = monitor.duration ?? Date.now() - monitor.startTime;
 
-  console.group(
-    `%c[Error] ${monitor.method} ${monitor.url} (${duration}ms)`,
-    getLogStyle(LogColors.error),
+  logger.error(
+    {
+      requestId: monitor.requestId,
+      method: monitor.method,
+      url: monitor.url,
+      duration,
+      error: {
+        name: error.name,
+        message: error.message,
+        stack: error.stack,
+      },
+    },
+    `[Error] ${monitor.method} ${monitor.url} (${duration}ms)`,
   );
-  console.log('Request ID:', monitor.requestId);
-  console.log('Duration:', `${duration}ms`);
-  console.error('Error:', error);
-  console.groupEnd();
 }
 
 /**
@@ -100,7 +139,7 @@ export function logWarning(message: string, data?: unknown): void {
     return;
   }
 
-  console.warn(`%c[Warning] ${message}`, getLogStyle(LogColors.warning), data);
+  logger.warn({ data }, `[Warning] ${message}`);
 }
 
 /**
@@ -111,5 +150,10 @@ export function logInfo(message: string, data?: unknown): void {
     return;
   }
 
-  console.info(`%c[Info] ${message}`, getLogStyle(LogColors.info), data);
+  logger.info({ data }, `[Info] ${message}`);
 }
+
+/**
+ * 导出 logger 实例供高级用户使用
+ */
+export { logger };

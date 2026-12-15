@@ -3,17 +3,16 @@
  * 负责请求追踪、耗时统计和唯一 ID 生成
  */
 
+import { nanoid } from 'nanoid';
+
 import type { RequestMonitor } from '@/models/http';
 
 /**
  * 生成请求唯一 ID
+ * 使用 nanoid 生成更短、URL 安全的唯一 ID
  */
 export function generateRequestId(): string {
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-    return crypto.randomUUID();
-  }
-  // 降级方案：时间戳 + 随机数
-  return `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+  return nanoid();
 }
 
 /**

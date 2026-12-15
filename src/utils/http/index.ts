@@ -42,7 +42,15 @@ export {
 } from './monitor';
 
 // 日志工具
-export { isDevelopment, logError, logInfo, logRequest, logResponse, logWarning } from './logger';
+export {
+  isDevelopment,
+  logError,
+  logger,
+  logInfo,
+  logRequest,
+  logResponse,
+  logWarning,
+} from './logger';
 
 // 请求去重
 export { deduplicationManager, generateRequestKey } from './deduplication';
