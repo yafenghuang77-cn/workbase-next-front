@@ -5,11 +5,12 @@
  * 监听 401 事件并处理跳转逻辑
  */
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { useRouter } from 'next/navigation';
 
 import { httpEvents } from '@/utils/http/events';
+import { changeRequestScope, getRequestScope } from '@/utils/http/scope';
 import { tokenManager } from '@/utils/http/token';
 
 /**
@@ -17,7 +18,7 @@ import { tokenManager } from '@/utils/http/token';
  */
 export interface AuthRedirectConfig {
   /** 登录页路径 */
-  loginPath?: string;
+  loginPath?: string | undefined;
   /** 是否自动清除 Token */
   clearToken?: boolean;
   /** 自定义跳转处理 */
@@ -29,7 +30,8 @@ export interface AuthRedirectConfig {
  */
 export function useAuthRedirect(config?: AuthRedirectConfig) {
   const router = useRouter();
-  const loginPath = config?.loginPath ?? '/login';
+  const expiredScope = useRef<number | null>(null);
+  const loginPath = config?.loginPath;
   const clearToken = config?.clearToken ?? true;
   const onUnauthorized = config?.onUnauthorized;
 
@@ -43,11 +45,15 @@ export function useAuthRedirect(config?: AuthRedirectConfig) {
 
       // 清除 Token
       if (clearToken) {
+        const current = getRequestScope();
         tokenManager.clearToken();
+        // 仅 Cookie 会话没有内存 Token，也要清除私有缓存。防止连续 401 循环刷新。
+        if (current === getRequestScope() && expiredScope.current !== current) changeRequestScope();
+        expiredScope.current = getRequestScope();
       }
 
       // 跳转到登录页
-      router.push(loginPath);
+      if (loginPath && window.location.pathname !== loginPath) router.replace(loginPath);
     };
 
     httpEvents.onUnauthorized(handleUnauthorized);

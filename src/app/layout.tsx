@@ -34,7 +34,7 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
         <Suspense fallback={null}>
           <AntdRegistry>
             <NextIntlClientProvider>
-              <AppProviders>{children}</AppProviders>
+              <AppProviders loginPath={env.LOGIN_PATH}>{children}</AppProviders>
             </NextIntlClientProvider>
           </AntdRegistry>
         </Suspense>

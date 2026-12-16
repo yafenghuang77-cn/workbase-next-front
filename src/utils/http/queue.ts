@@ -35,7 +35,7 @@ class RequestQueue {
   private running: number;
   private maxConcurrent: number;
 
-  private constructor(maxConcurrent: number = 6) {
+  constructor(maxConcurrent: number = 6) {
     this.queue = [];
     this.running = 0;
     this.maxConcurrent = maxConcurrent;
@@ -50,6 +50,7 @@ class RequestQueue {
    * 设置最大并发数
    */
   public setMaxConcurrent(max: number): void {
+    if (!Number.isSafeInteger(max) || max < 1) throw new RangeError('并发额度必须为正整数');
     this.maxConcurrent = max;
     this.processQueue();
   }
@@ -193,3 +194,26 @@ class RequestQueue {
  * 导出单例实例
  */
 export const requestQueue = RequestQueue.getInstance();
+
+// 服务端按上游源独立限流，空闲时释放，不为历史地址长期保留队列。
+const upstreamQueues = new Map<string, RequestQueue>();
+export async function enqueueRequest<T>(
+  url: string,
+  run: () => Promise<T>,
+  priority: number,
+  signal: AbortSignal,
+) {
+  if (typeof window !== 'undefined') return requestQueue.enqueue(run, priority, signal);
+  const origin = new URL(url).origin;
+  let queue = upstreamQueues.get(origin);
+  if (!queue) {
+    queue = new RequestQueue(requestQueue.getStatus().maxConcurrent);
+    upstreamQueues.set(origin, queue);
+  }
+  try {
+    return await queue.enqueue(run, priority, signal);
+  } finally {
+    const { running, queued } = queue.getStatus();
+    if (!running && !queued && upstreamQueues.get(origin) === queue) upstreamQueues.delete(origin);
+  }
+}

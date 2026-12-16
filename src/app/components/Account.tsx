@@ -6,7 +6,8 @@ import { LoadingOutlined, UserOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import { useTranslations } from 'next-intl';
 
-import { logout, readSession } from '@/api/session';
+import { logout, readSession, subscribeSessionChanges } from '@/api/session';
+import { httpEvents } from '@/utils/http/events';
 
 import styles from '../page.module.less';
 
@@ -37,7 +38,21 @@ export default function Account({
       .catch(() => {
         if (!signal.aborted) setStatus('error');
       });
-    return () => controller.abort();
+    const clearSession = () => {
+      controller.abort();
+      setName(null);
+      setStatus('ready');
+    };
+    httpEvents.onUnauthorized(clearSession);
+    const unsubscribe = subscribeSessionChanges(() => {
+      clearSession();
+      setAttempt((value) => value + 1);
+    });
+    return () => {
+      controller.abort();
+      httpEvents.offUnauthorized(clearSession);
+      unsubscribe();
+    };
   }, [sessionPath, attempt]);
 
   function signOut() {

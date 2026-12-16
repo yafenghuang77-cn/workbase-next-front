@@ -19,12 +19,29 @@ export interface ApiResponse<T = unknown> {
  * 请求结果类型
  * 配置了 fullResponse: true 时返回完整响应，否则只返回 data
  */
-export type ResponseOf<T, C> = C extends { fullResponse: true } ? ApiResponse<T> : T;
+export type ResponseOf<T, C> =
+  | (C extends { responseType: infer R extends keyof RawResponses }
+      ? RawResponses[R]
+      : C extends { fullResponse: true }
+        ? ApiResponse<T>
+        : T)
+  | undefined;
 
 /**
  * 请求配置扩展
  */
-export interface RequestConfig extends Omit<RequestInit, 'method' | 'headers' | 'body' | 'signal'> {
+export interface RequestConfig extends Pick<
+  RequestInit,
+  | 'cache'
+  | 'credentials'
+  | 'integrity'
+  | 'keepalive'
+  | 'mode'
+  | 'redirect'
+  | 'referrer'
+  | 'referrerPolicy'
+  | 'priority'
+> {
   /** 请求 URL */
   url?: string;
   /** 请求方法 */
@@ -49,7 +66,7 @@ export interface RequestConfig extends Omit<RequestInit, 'method' | 'headers' | 
   queue?: boolean;
   /** 是否启用熔断器，默认 true */
   circuitBreaker?: boolean;
-  /** 超时毫秒数，含排队时间，默认 30000 */
+  /** 超时毫秒数，含排队时间，默认 30000，设为 0 关闭超时 */
   timeout?: number;
   /** AbortSignal，用于取消请求 */
   signal?: AbortSignal;
@@ -61,6 +78,7 @@ export interface RequestConfig extends Omit<RequestInit, 'method' | 'headers' | 
  * HTTP 错误类型
  */
 export type HttpErrorKind =
+  | 'config'
   | 'network' // 网络错误
   | 'timeout' // 超时
   | 'business' // 业务错误（code !== 0）

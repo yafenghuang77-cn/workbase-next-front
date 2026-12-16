@@ -7,7 +7,7 @@ import pino from 'pino';
 
 import type { HttpError, RequestMonitor } from '@/models/http';
 
-import { maskHeaders, maskSensitiveData } from './security';
+import { maskHeaders, maskParams, maskSensitiveData, maskUrl } from './security';
 
 /**
  * 判断是否为开发环境
@@ -111,7 +111,7 @@ function summarizeBody(body: unknown): unknown {
           ? { name: value.name, size: value.size, type: value.type }
           : value;
     });
-    return fields;
+    return maskSensitiveData(fields);
   }
 
   if (typeof Blob !== 'undefined' && body instanceof Blob) {
@@ -171,7 +171,7 @@ export function emitHttpLog(
   const record: HttpLogRecord = {
     requestId: monitor.requestId,
     method: monitor.method,
-    url: monitor.url,
+    url: maskUrl(monitor.url),
     startedAt: new Date(monitor.startTime).toISOString(),
     duration,
     outcome,
@@ -182,7 +182,7 @@ export function emitHttpLog(
   };
 
   if (options.requestParams !== undefined) {
-    record.request.params = options.requestParams;
+    record.request.params = maskParams(options.requestParams);
   }
 
   if (options.responseStatus !== undefined) {
@@ -212,7 +212,7 @@ export function emitHttpLog(
     };
   }
 
-  const logMessage = `[HTTP] ${monitor.method} ${monitor.url} ${outcome} (${duration}ms)`;
+  const logMessage = `[HTTP] ${monitor.method} ${record.url} ${outcome} (${duration}ms)`;
 
   if (outcome === 'success') {
     logger.info(record, logMessage);

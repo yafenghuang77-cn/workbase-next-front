@@ -92,3 +92,22 @@ test('错误日志不再记录堆栈', () => {
   expect(record?.payload['error']).not.toHaveProperty('stack');
   expect(JSON.stringify(record)).not.toContain('line1');
 });
+
+test('URL、参数、FormData 和嵌套对象统一脱敏并保留普通关键词', () => {
+  const form = new FormData();
+  form.append('password', 'secret-form');
+  form.append('keyword', 'visible-form');
+  emitHttpLog(
+    { ...monitor, url: '/users?%74oken=secret-url&keyword=visible-url' },
+    {
+      requestHeaders: { 'X-API-Key': 'secret-header' },
+      requestParams: { apiKey: 'secret-param', monkey: 'visible-param' },
+      requestBody: form,
+      responseBody: { clientSecret: 'secret-response', keyword: 'visible-response' },
+    },
+  );
+  const log = JSON.stringify(pinoMocks.records);
+  expect(log).not.toContain('secret-');
+  for (const key of ['visible-form', 'visible-url', 'visible-param', 'visible-response'])
+    expect(log).toContain(key);
+});

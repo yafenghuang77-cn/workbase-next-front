@@ -120,3 +120,15 @@ test('任务出队和清空时释放等待期间的监听器', async () => {
   await running;
   expect(remove).toHaveBeenCalledTimes(2);
 });
+
+test('非法并发额度不会破坏现有队列', () => {
+  const original = requestQueue.getStatus().maxConcurrent;
+  try {
+    for (const limit of [0, -1, 1.5, NaN, Infinity]) {
+      expect(() => requestQueue.setMaxConcurrent(limit)).toThrow(RangeError);
+      expect(requestQueue.getStatus().maxConcurrent).toBe(original);
+    }
+  } finally {
+    requestQueue.setMaxConcurrent(original);
+  }
+});

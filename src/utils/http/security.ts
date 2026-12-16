@@ -52,6 +52,13 @@ interface MaskConfig {
   enabled?: boolean;
 }
 
+// 已配置过的认证头也要覆盖切换配置前发出、尚未完成的请求。
+const exactSegments = new Set(['key', 'auth', 'cert', 'private']);
+const authHeaders = new Set<string>();
+export function registerAuthHeader(name: string) {
+  authHeaders.add(name.toLowerCase());
+}
+
 /**
  * 检查字段是否敏感
  */
@@ -60,7 +67,18 @@ export function isSensitiveKey(
   sensitiveKeys: string[] = DEFAULT_SENSITIVE_KEYS,
 ): boolean {
   const lowerKey = key.toLowerCase();
-  return sensitiveKeys.some((pattern) => lowerKey.includes(pattern.toLowerCase()));
+  if (authHeaders.has(lowerKey)) return true;
+  const segments = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/);
+  const compact = segments.join('');
+  const words = new Set(segments);
+  return sensitiveKeys.some((pattern) => {
+    const name = pattern.toLowerCase();
+    if (exactSegments.has(name)) return words.has(name);
+    return lowerKey.includes(name) || compact.includes(name.replace(/[^a-z0-9]/g, ''));
+  });
 }
 
 /**
@@ -147,4 +165,29 @@ export function maskHeaders(
  */
 export function maskRequestBody(body: unknown, config?: MaskConfig): unknown {
   return maskSensitiveData(body, config);
+}
+
+export function maskParams(params: Record<string, string | number | boolean>) {
+  return Object.fromEntries(
+    Object.entries(params).map(([name, value]) => [
+      name,
+      isSensitiveKey(name) ? '********' : value,
+    ]),
+  );
+}
+
+// 保留原始路径、顺序及重复参数；片段不会发送给服务器。
+export function maskUrl(url: string): string {
+  const path = url.split('#', 1)[0] ?? '';
+  const start = path.indexOf('?');
+  if (start < 0) return path;
+  const query = path
+    .slice(start + 1)
+    .split('&')
+    .map((entry) => {
+      const name = new URLSearchParams(entry).keys().next().value;
+      if (!name || !isSensitiveKey(name)) return entry;
+      return `${encodeURIComponent(name)}=********`;
+    });
+  return path.slice(0, start + 1) + query.join('&');
 }

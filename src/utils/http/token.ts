@@ -6,6 +6,7 @@
 import type { TokenConfig } from '@/models/http';
 
 import { changeRequestScope } from './scope';
+import { registerAuthHeader } from './security';
 
 /**
  * 默认配置
@@ -27,6 +28,7 @@ export class TokenManager {
 
   private constructor(config?: TokenConfig) {
     this.config = { ...DEFAULT_CONFIG, ...config };
+    registerAuthHeader(this.config.headerName);
     // 从存储中恢复 Token
     this.loadFromStorage();
   }
@@ -35,8 +37,41 @@ export class TokenManager {
    * 获取单例实例
    */
   public static getInstance(config?: TokenConfig): TokenManager {
-    TokenManager.instance ??= new TokenManager(config);
+    if (!TokenManager.instance) TokenManager.instance = new TokenManager(config);
+    else if (config) TokenManager.instance.configure(config);
     return TokenManager.instance;
+  }
+
+  // 切换存储位置时仅恢复新位置的凭据，不能把原会话写入新位置。
+  public configure(config: TokenConfig): void {
+    const next = { ...this.config, ...config };
+    const reload = next.storage !== this.config.storage || next.key !== this.config.key;
+    if (!reload && next.headerName === this.config.headerName && next.prefix === this.config.prefix)
+      return;
+    registerAuthHeader(next.headerName);
+    this.config = next;
+    if (reload) {
+      this.token = null;
+      this.loadFromStorage();
+    }
+    changeRequestScope();
+  }
+
+  public subscribeStorage(): () => void {
+    const sync = (event: StorageEvent) => {
+      if (
+        this.config.storage !== 'localStorage' ||
+        (event.key !== null && event.key !== this.config.key)
+      )
+        return;
+      const storage = this.getStorage();
+      if (!storage || event.storageArea !== storage) return;
+      const previous = this.token;
+      this.loadFromStorage();
+      if (previous !== this.token) changeRequestScope();
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
   }
 
   /**
@@ -101,10 +136,7 @@ export class TokenManager {
     }
 
     try {
-      const token = storage.getItem(this.config.key);
-      if (token) {
-        this.token = token;
-      }
+      this.token = storage.getItem(this.config.key);
     } catch (error) {
       console.warn('[TokenManager] Failed to load token from storage:', error);
     }
@@ -150,15 +182,11 @@ export class TokenManager {
       return null;
     }
 
-    switch (this.config.storage) {
-      case 'localStorage':
-        return window.localStorage;
-      case 'sessionStorage':
-        return window.sessionStorage;
-      case 'memory':
-        return null;
-      default:
-        return null;
+    try {
+      return this.config.storage === 'memory' ? null : window[this.config.storage];
+    } catch {
+      // 浏览器可能在读取 Storage 属性时就拒绝访问。
+      return null;
     }
   }
 

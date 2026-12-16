@@ -1,5 +1,12 @@
 export const messages = {
   'zh-CN': {
+    Http: {
+      expired: '登录已过期，请重新登录',
+      forbidden: '无权执行此操作',
+      failed: '请求失败，请重试',
+      timeout: '请求超时，请重试',
+      network: '网络连接失败，请检查网络',
+    },
     Home: {
       title: '首页',
       guest: '访客',
@@ -21,6 +28,13 @@ export const messages = {
     },
   },
   'en-US': {
+    Http: {
+      expired: 'Your session expired. Sign in again.',
+      forbidden: 'You do not have permission to do this.',
+      failed: 'Request failed. Try again.',
+      timeout: 'Request timed out. Try again.',
+      network: 'Check your network connection and try again.',
+    },
     Home: {
       title: 'Home',
       guest: 'Guest',

@@ -168,3 +168,27 @@ test('访问已存在的熔断器会更新 LRU 顺序', () => {
   const breaker1 = circuitBreakerManager.getBreaker('api-1');
   expect(breaker1.getStats().failureCount).toBe(0); // 新创建的
 });
+
+test('上轮慢请求完成时不能释放当前探测锁或增加探测成功数', async () => {
+  const breaker = circuitBreakerManager.getBreaker('epochs', {
+    failureThreshold: 1,
+    resetTimeout: 0,
+    successThreshold: 2,
+  });
+  const old = Promise.withResolvers<string>();
+  const slow = breaker.execute(() => old.promise);
+  await expect(
+    breaker.execute(async () => {
+      throw new Error('fail');
+    }),
+  ).rejects.toThrow('fail');
+  const probe = Promise.withResolvers<string>();
+  const active = breaker.execute(() => probe.promise);
+  old.resolve('old');
+  await slow;
+  expect(breaker.getStats().successCount).toBe(0);
+  await expect(breaker.execute(async () => 'extra')).rejects.toThrow(CircuitOpenError);
+  probe.resolve('ok');
+  await active;
+  expect(breaker.getState()).toBe(CircuitState.HALF_OPEN);
+});

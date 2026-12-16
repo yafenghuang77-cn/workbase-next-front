@@ -81,3 +81,25 @@ export function resolveApiResponse<T>(
 
   return apiResponse.data;
 }
+
+// 只读取接口约定的字段。HTML、非 JSON 和无法解析的错误体保留 HTTP 状态。
+export async function readErrorDetails(
+  response: Response,
+): Promise<{ code?: number; message?: string }> {
+  const type = response.headers?.get('content-type')?.split(';')[0]?.trim();
+  if (!type || !/[/+]json$/i.test(type)) return {};
+  try {
+    const body: unknown = await response.json();
+    if (!body || typeof body !== 'object') return {};
+    return {
+      ...('code' in body && typeof body.code === 'number' && { code: body.code }),
+      ...('message' in body &&
+        typeof body.message === 'string' &&
+        body.message.trim() &&
+        body.message.length <= 256 &&
+        !/[<>\r\n]/.test(body.message) && { message: body.message.trim() }),
+    };
+  } catch {
+    return {};
+  }
+}

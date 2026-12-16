@@ -17,13 +17,20 @@ import { HttpError } from '@/models/http';
 
 import { circuitBreakerManager, CircuitOpenError } from './circuit-breaker';
 import { addCsrfToken } from './csrf';
-import { isCancelError, isTimeoutError, isTransientError, toRequestError } from './error';
+import {
+  isCancelError,
+  isNetworkError,
+  isTimeoutError,
+  isTransientError,
+  toRequestError,
+} from './error';
 import { httpEvents } from './events';
 import { getGlobalHeaders, mergeHeaders } from './headers';
 import { emitHttpLog } from './logger';
 import { createRequestMonitor, finishRequestMonitor } from './monitor';
-import { requestQueue } from './queue';
-import { isApiResponse, resolveApiResponse } from './response';
+import { enqueueRequest } from './queue';
+import { isApiResponse, readErrorDetails, resolveApiResponse } from './response';
+import { getRequestScope } from './scope';
 import { tokenManager } from './token';
 import { prepareRequest, requestErrorContext, withDeadline } from './transport';
 
@@ -49,9 +56,7 @@ export class HttpClient {
   private constructor() {
     // 浏览器用 NEXT_PUBLIC_API_BASE_URL，服务端用 API_BASE_URL
     this.baseURL =
-      typeof window !== 'undefined'
-        ? process.env['NEXT_PUBLIC_API_BASE_URL'] || ''
-        : env.API_BASE_URL || '';
+      typeof window !== 'undefined' ? env.NEXT_PUBLIC_API_BASE_URL || '' : env.API_BASE_URL || '';
   }
 
   /**
@@ -68,13 +73,16 @@ export class HttpClient {
   private buildURL(url: string, params?: Record<string, string | number | boolean>): string {
     let fullUrl: string;
 
-    if (url.startsWith('http://') || url.startsWith('https://')) {
+    if (/^https?:\/\//i.test(url)) {
       fullUrl = url;
     } else {
       if (!this.baseURL && typeof window === 'undefined') {
         throw new Error('服务端请求必须配置 API_BASE_URL 或使用绝对 URL');
       }
-      fullUrl = `${this.baseURL}${url}`;
+      fullUrl =
+        this.baseURL && url && !url.startsWith('?') && !url.startsWith('#')
+          ? `${this.baseURL.replace(/\/+$/, '')}/${url.replace(/^\/+/, '')}`
+          : `${this.baseURL}${url}`;
     }
 
     // 拼接查询参数
@@ -119,7 +127,10 @@ export class HttpClient {
       }
 
       // 配置的可信源列表
-      const trustedOrigins = env.TRUSTED_API_ORIGINS ?? [];
+      const trustedOrigins =
+        (typeof window !== 'undefined'
+          ? env.NEXT_PUBLIC_TRUSTED_API_ORIGINS
+          : env.TRUSTED_API_ORIGINS) ?? [];
       return trustedOrigins.includes(targetOrigin);
     } catch {
       return false;
@@ -174,13 +185,18 @@ export class HttpClient {
 
     // 检查 HTTP 状态
     if (!response.ok) {
+      const details = await readErrorDetails(response);
       finishRequestMonitor(monitor, response.status, false);
 
-      const error = new HttpError(`HTTP ${response.status}: ${response.statusText}`, {
-        kind: 'http',
-        ...requestErrorContext(config, monitor),
-        status: response.status,
-      });
+      const error = new HttpError(
+        details.message ?? `HTTP ${response.status}: ${response.statusText}`,
+        {
+          kind: 'http',
+          ...(details.code !== undefined && { code: details.code }),
+          ...requestErrorContext(config, monitor),
+          status: response.status,
+        },
+      );
       if (response.status === 401) {
         httpEvents.emit('unauthorized', undefined);
       } else if (response.status === 403) {
@@ -215,7 +231,14 @@ export class HttpClient {
       }
     } catch (error) {
       finishRequestMonitor(monitor, response.status, false);
-      if (error instanceof Error && (isCancelError(error) || isTimeoutError(error))) throw error;
+      if (
+        error instanceof Error &&
+        (isCancelError(error) ||
+          isTimeoutError(error) ||
+          (!(error instanceof SyntaxError) && isNetworkError(error)))
+      ) {
+        throw error;
+      }
       throw new HttpError('响应内容解析失败', {
         kind: 'parse',
         ...requestErrorContext(config, monitor),
@@ -254,8 +277,8 @@ export class HttpClient {
    */
   private normalizeBreakerKey(url: string, method: string): string {
     try {
-      const parsed = new URL(url, 'http://placeholder');
-      const origin = parsed.origin === 'http://placeholder' ? '' : parsed.origin;
+      const parsed = new URL(url, typeof window === 'undefined' ? undefined : window.location.href);
+      const origin = parsed.origin;
       const path = parsed.pathname;
 
       // 替换整段为纯数字或 UUID 的路径段
@@ -369,12 +392,12 @@ export class HttpClient {
    */
   public request<R extends keyof RawResponses>(
     config: Input & RawOptions<R>,
-  ): Promise<RawResponses[R]>;
-  public request<T = unknown>(config: Input & FullOptions): Promise<ApiResponse<T>>;
-  public request<T = unknown>(config: Input & JsonOptions): Promise<T>;
+  ): Promise<RawResponses[R] | undefined>;
+  public request<T = unknown>(config: Input & FullOptions): Promise<ApiResponse<T> | undefined>;
+  public request<T = unknown>(config: Input & JsonOptions): Promise<T | undefined>;
   public request<T = unknown>(
     config: Input & { responseType?: 'json' },
-  ): Promise<T | ApiResponse<T>>;
+  ): Promise<T | ApiResponse<T> | undefined>;
   public request(
     config: Input & (RawOptions<keyof RawResponses> | { responseType?: 'json' }),
   ): Promise<unknown>;
@@ -382,25 +405,57 @@ export class HttpClient {
     return this.execute(config);
   }
 
-  private async execute(config: RequestConfig): Promise<unknown> {
+  // QueryProvider 在重试结束后统一通知，单次尝试不提前发出提示。
+  public requestForQuery(config: Input): Promise<unknown> {
+    return this.execute(config, false);
+  }
+
+  private async execute(config: RequestConfig, notify = true): Promise<unknown> {
     const method = config.method ?? 'GET';
-    if (method === 'GET' && config.data !== undefined)
-      throw new Error('GET 请求不能使用 data，请改用 params');
-    const url = this.buildURL(config.url ?? '', config.params);
-    const monitor = createRequestMonitor(url, method);
+    const monitor = createRequestMonitor(config.url ?? '', method);
+    const scope = getRequestScope();
+    let prepared = false;
     try {
+      if (method === 'GET' && config.data !== undefined)
+        throw new Error('GET 请求不能使用 data，请改用 params');
+      const url = this.buildURL(config.url ?? '', config.params);
+      const target = new URL(url, typeof window === 'undefined' ? undefined : window.location.href);
+      if (!['https:', 'http:'].includes(target.protocol) || target.username || target.password)
+        throw new Error('请求地址无效');
+      monitor.url = url;
       const headers = this.buildHeaders(url, config);
       headers.set('X-Request-ID', monitor.requestId);
       return await withDeadline(config, (signal) => {
         const init = prepareRequest(config, monitor, headers, signal);
-        const run = () => this.send(url, init, Object.fromEntries(headers), config, monitor);
+        prepared = true;
+        const run = () => {
+          // 排队期间身份可能切换，不能使用新 Cookie 发送旧操作。
+          if (typeof window !== 'undefined' && scope !== getRequestScope()) {
+            throw new DOMException('身份已切换', 'AbortError');
+          }
+          return this.send(url, init, Object.fromEntries(headers), config, monitor);
+        };
         return config.queue === false
           ? run()
-          : requestQueue.enqueue(run, config.queuePriority ?? 0, signal);
+          : enqueueRequest(url, run, config.queuePriority ?? 0, signal);
       });
     } catch (error) {
       finishRequestMonitor(monitor, 0, false);
-      throw toRequestError(error, requestErrorContext(config, monitor));
+      const context = requestErrorContext(config, monitor);
+      const invalid =
+        !prepared &&
+        !(error instanceof HttpError) &&
+        !(error instanceof Error && (isCancelError(error) || isTimeoutError(error)));
+      const failure = invalid
+        ? new HttpError('请求配置无效', {
+            kind: 'config',
+            ...context,
+            ...(error instanceof Error && { cause: error }),
+          })
+        : toRequestError(error, context);
+      if (notify && !config.skipErrorNotify && !isCancelError(failure))
+        httpEvents.emit('error', failure);
+      throw failure;
     }
   }
 
@@ -430,13 +485,16 @@ function createReadMethod<O extends RequestOptions>(
   function call<R extends keyof RawResponses>(
     url: string,
     config: O & RawOptions<R>,
-  ): Promise<RawResponses[R]>;
-  function call<T = unknown>(url: string, config: O & FullOptions): Promise<ApiResponse<T>>;
-  function call<T = unknown>(url: string, config?: O & JsonOptions): Promise<T>;
+  ): Promise<RawResponses[R] | undefined>;
+  function call<T = unknown>(
+    url: string,
+    config: O & FullOptions,
+  ): Promise<ApiResponse<T> | undefined>;
+  function call<T = unknown>(url: string, config?: O & JsonOptions): Promise<T | undefined>;
   function call<T = unknown>(
     url: string,
     config: O & { responseType?: 'json' },
-  ): Promise<T | ApiResponse<T>>;
+  ): Promise<T | ApiResponse<T> | undefined>;
   function call(url: string, config?: O): Promise<unknown> {
     return run({ ...config, url });
   }
@@ -448,22 +506,22 @@ function createWriteMethod(run: (config: RequestConfig) => Promise<unknown>) {
     url: string,
     data: unknown,
     config: RequestOptions & RawOptions<R>,
-  ): Promise<RawResponses[R]>;
+  ): Promise<RawResponses[R] | undefined>;
   function call<T = unknown>(
     url: string,
     data: unknown,
     config: RequestOptions & FullOptions,
-  ): Promise<ApiResponse<T>>;
+  ): Promise<ApiResponse<T> | undefined>;
   function call<T = unknown>(
     url: string,
     data?: unknown,
     config?: RequestOptions & JsonOptions,
-  ): Promise<T>;
+  ): Promise<T | undefined>;
   function call<T = unknown>(
     url: string,
     data: unknown,
     config: RequestOptions & { responseType?: 'json' },
-  ): Promise<T | ApiResponse<T>>;
+  ): Promise<T | ApiResponse<T> | undefined>;
   function call(url: string, data?: unknown, config?: RequestOptions): Promise<unknown> {
     return run({ ...config, url, data });
   }
@@ -472,4 +530,5 @@ function createWriteMethod(run: (config: RequestConfig) => Promise<unknown>) {
 
 const client = HttpClient.getInstance();
 export const request = client.request.bind(client);
+export const requestForQuery = client.requestForQuery.bind(client);
 export const { get, post, put, patch, delete: del } = client;

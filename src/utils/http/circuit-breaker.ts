@@ -56,6 +56,7 @@ class CircuitBreaker {
   private successCount: number;
   private nextAttemptTime: number;
   private probeInFlight: boolean;
+  private generation = 0;
   private config: CircuitBreakerConfig;
 
   constructor(config?: Partial<CircuitBreakerConfig>) {
@@ -88,17 +89,19 @@ class CircuitBreaker {
       this.probeInFlight = true;
     }
 
+    // 熔断前已经发出的请求仍返回给调用方，但不影响下一轮探测。
+    const generation = this.generation;
     try {
       const result = await fn();
-      this.onSuccess();
+      if (generation === this.generation) this.onSuccess();
       return result;
     } catch (error) {
-      if (this.config.isFailure?.(error) ?? true) {
+      if (generation === this.generation && (this.config.isFailure?.(error) ?? true)) {
         this.onFailure();
       }
       throw error;
     } finally {
-      this.probeInFlight = false;
+      if (generation === this.generation) this.probeInFlight = false;
     }
   }
 
@@ -139,6 +142,8 @@ class CircuitBreaker {
    * 进入熔断状态
    */
   private open(): void {
+    this.generation++;
+    this.probeInFlight = false;
     this.state = CircuitState.OPEN;
     this.nextAttemptTime = Date.now() + this.config.resetTimeout;
   }
@@ -169,6 +174,7 @@ class CircuitBreaker {
    * 重置熔断器
    */
   public reset(): void {
+    this.generation++;
     this.state = CircuitState.CLOSED;
     this.failureCount = 0;
     this.successCount = 0;

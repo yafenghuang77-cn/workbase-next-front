@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, expect, test, vi } from 'vitest';
 
@@ -60,6 +60,25 @@ test('配置的模块可进入，退出失败保留用户并支持重试', async
       expect.objectContaining({ method: 'POST' }),
     );
     expect(screen.queryByRole('button', { name: '退出登录' })).toBeNull();
+  } finally {
+    Object.assign(env, original);
+  }
+});
+
+test('401 后清除过期用户名并恢复访客状态', async () => {
+  const { httpEvents } = await import('@/utils/http/events');
+  const original = { ...env };
+  try {
+    Object.assign(env, { SESSION_PATH: '/session', LOGOUT_PATH: '/logout' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(Response.json({ name: '小林' })),
+    );
+    renderHome();
+    await screen.findByText('小林');
+    act(() => httpEvents.emit('unauthorized', undefined));
+    expect(screen.queryByText('小林')).toBeNull();
+    expect(screen.getByText('访客')).toBeDefined();
   } finally {
     Object.assign(env, original);
   }

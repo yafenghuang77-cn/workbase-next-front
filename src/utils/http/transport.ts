@@ -23,6 +23,7 @@ export function prepareRequest(
     integrity,
     keepalive,
     mode,
+    priority,
     redirect,
     referrer,
     referrerPolicy,
@@ -36,6 +37,7 @@ export function prepareRequest(
     ...(integrity !== undefined && { integrity }),
     ...(keepalive !== undefined && { keepalive }),
     ...(mode !== undefined && { mode }),
+    ...(priority !== undefined && { priority }),
     ...(redirect !== undefined && { redirect }),
     ...(referrer !== undefined && { referrer }),
     ...(referrerPolicy !== undefined && { referrerPolicy }),
@@ -53,7 +55,7 @@ export function prepareRequest(
       init.body = JSON.stringify(data);
     } catch (cause) {
       throw new HttpError('请求数据序列化失败', {
-        kind: 'http',
+        kind: 'config',
         ...requestErrorContext(config, monitor),
         ...(cause instanceof Error && { cause }),
       });
@@ -66,14 +68,30 @@ export async function withDeadline<T>(
   config: RequestConfig,
   run: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
+  const timeout = config.timeout ?? 30000;
+  if (!Number.isInteger(timeout) || timeout < 0 || timeout > 2147483647) {
+    throw new RangeError('timeout 必须是 0 到 2147483647 之间的整数');
+  }
   const controller = new AbortController();
-  const signal = config.signal
-    ? AbortSignal.any([config.signal, controller.signal])
-    : controller.signal;
-  const timer = setTimeout(() => controller.abort(new TimeoutError()), config.timeout ?? 30000);
+  const external = config.signal;
+  // 统一调用方传入的任意取消原因，排队、fetch 和读取正文共享同一信号。
+  const cancel = () => {
+    const reason: unknown = external?.reason;
+    controller.abort(
+      reason instanceof Error && (reason.name === 'TimeoutError' || reason.name === 'AbortError')
+        ? reason
+        : undefined,
+    );
+  };
+  if (external?.aborted) cancel();
+  else external?.addEventListener('abort', cancel, { once: true });
+  const timer =
+    timeout === 0 ? undefined : setTimeout(() => controller.abort(new TimeoutError()), timeout);
   try {
-    return await run(signal);
+    controller.signal.throwIfAborted();
+    return await run(controller.signal);
   } finally {
     clearTimeout(timer);
+    external?.removeEventListener('abort', cancel);
   }
 }

@@ -6,10 +6,34 @@
 import type { HttpErrorKind } from '@/models/http';
 import { HttpError, TimeoutError } from '@/models/http';
 
+const connectionCodes = new Set([
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'EPIPE',
+  'ETIMEDOUT',
+  'ENETUNREACH',
+  'EAI_AGAIN',
+  'ENOTFOUND',
+  'UND_ERR_SOCKET',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+]);
+
 /**
  * 判断是否为网络错误
  */
 export function isNetworkError(error: Error): boolean {
+  if (error.name === 'NetworkError') return true;
+  for (const detail of [error, error.cause]) {
+    if (
+      detail &&
+      typeof detail === 'object' &&
+      'code' in detail &&
+      typeof detail.code === 'string' &&
+      connectionCodes.has(detail.code)
+    )
+      return true;
+  }
   const message = error.message.toLowerCase();
   return (
     message.includes('networkerror') ||
@@ -80,10 +104,11 @@ export interface RequestErrorContext {
  * - 其他错误：kind = http，包装为 HttpError
  *
  * 已经是 HttpError 的错误直接返回：它在产生处已经设置好 kind
- * 不触发事件：错误通知统一由 Query 的 onError 出口处理
+ * 转换阶段不触发事件，直接请求或 Query 在最终失败时通知
  */
 export function toRequestError(error: unknown, context: RequestErrorContext): Error {
   if (error instanceof HttpError) return error;
+  if (error instanceof DOMException && error.name === 'AbortError') return error;
   const { isTimedOut, skipErrorNotify, ...details } = context;
   const options = { ...details, ...(skipErrorNotify !== undefined && { skipErrorNotify }) };
   if (!(error instanceof Error)) return new HttpError('请求失败', { ...options, kind: 'http' });

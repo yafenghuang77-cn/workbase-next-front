@@ -8,6 +8,7 @@ import type {
   UseQueryResult,
 } from '@tanstack/react-query';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { nanoid } from 'nanoid';
 
 import type {
   ApiResponse,
@@ -17,24 +18,40 @@ import type {
   RawResponses,
   RequestConfig,
 } from '@/models/http';
-import { request } from '@/utils/http/client';
+import { requestForQuery } from '@/utils/http/client';
 import { getRequestScope, subscribeRequestScope } from '@/utils/http/scope';
-import { isSensitiveKey } from '@/utils/http/security';
+import { isSensitiveKey, maskParams, maskUrl } from '@/utils/http/security';
 
 type Options = Omit<
   RequestConfig,
   'method' | 'url' | 'signal' | 'data' | 'responseType' | 'fullResponse'
 > & { data?: never };
+// 回调不可序列化，要求自定义成功规则提供稳定的业务标识。
+type ReadOptions = Omit<Options, 'isSuccess'> &
+  (
+    | { isSuccess?: never; successKey?: never }
+    | { isSuccess: NonNullable<RequestConfig['isSuccess']>; successKey: string }
+  );
 type Format = RawOptions<keyof RawResponses> | { responseType?: 'json'; fullResponse?: boolean };
 type QueryOptions<T> = Omit<UseQueryOptions<T | null>, 'queryFn' | 'queryKey'>;
 type QueryBody<R extends keyof RawResponses> = R extends 'none' ? null : RawResponses[R];
 type QueryResult<T> = UseQueryResult<T | null>;
 type MutationUrl<V> = string | ((variables: V) => string);
-type MutationOptions<T, V> = Omit<UseMutationOptions<T, Error, V>, 'mutationFn'>;
-type MutationResult<T, V> = UseMutationResult<T, Error, V>;
+type MutationOptions<T, V> = Omit<UseMutationOptions<T | undefined, Error, V>, 'mutationFn'>;
+type MutationResult<T, V> = UseMutationResult<T | undefined, Error, V>;
 
-// 显式认证头只在当前 Hook 实例内比较。凭据变化时更换缓存键，键中不保存凭据。
-function useHeaderScope(headers?: Record<string, string>) {
+// 同一个冻结对象可由多个组件安全复用。弱引用不延长认证头的生命周期。
+const sharedHeaders = new WeakMap<Record<string, string>, string>();
+function headerId(headers: Record<string, string>) {
+  let id = sharedHeaders.get(headers);
+  if (!id) {
+    id = nanoid();
+    sharedHeaders.set(headers, id);
+  }
+  return id;
+}
+
+function useHeaderScope(headers: Record<string, string> | undefined, privateParams: string) {
   const id = useId();
   const visible: Record<string, string> = {};
   const credentials: string[][] = [];
@@ -42,14 +59,22 @@ function useHeaderScope(headers?: Record<string, string>) {
     if (isSensitiveKey(name)) credentials.push([name, value]);
     else visible[name] = value;
   }
-  const signature = JSON.stringify(credentials);
-  const [previous, setPrevious] = useState({ signature, revision: 0 });
-  let revision = previous.revision;
-  if (previous.signature !== signature) {
-    revision++;
-    setPrevious({ signature, revision });
+  const signature = JSON.stringify([credentials, privateParams]);
+  // 内联创建的冻结对象可能每次渲染都变化，相同凭据沿用首次分配的标识。
+  function snapshot(revision: number) {
+    const privateScope = privateParams
+      ? [id, revision]
+      : !credentials.length
+        ? null
+        : headers && Object.isFrozen(headers)
+          ? headerId(headers)
+          : [id, revision];
+    return { signature, revision, privateScope };
   }
-  return { visible, privateScope: credentials.length ? [id, revision] : null };
+  const [previous, setPrevious] = useState(() => snapshot(0));
+  const current = previous.signature === signature ? previous : snapshot(previous.revision + 1);
+  if (current !== previous) setPrevious(current);
+  return { visible, privateScope: current.privateScope };
 }
 
 function isPlaceholderFunction(
@@ -61,39 +86,45 @@ function isPlaceholderFunction(
 export function useGetQuery<R extends keyof RawResponses>(
   key: unknown[],
   url: string,
-  config: Options & RawOptions<R>,
+  config: ReadOptions & RawOptions<R>,
   options?: QueryOptions<QueryBody<R>>,
 ): QueryResult<QueryBody<R>>;
 export function useGetQuery<T = unknown>(
   key: unknown[],
   url: string,
-  config: Options & FullOptions,
+  config: ReadOptions & FullOptions,
   options?: QueryOptions<ApiResponse<T>>,
 ): QueryResult<ApiResponse<T>>;
 export function useGetQuery<T = unknown>(
   key: unknown[],
   url: string,
-  config?: Options & JsonOptions,
+  config?: ReadOptions & JsonOptions,
   options?: QueryOptions<T>,
 ): QueryResult<T>;
 export function useGetQuery<T = unknown>(
   key: unknown[],
   url: string,
-  config: Options & { responseType?: 'json'; fullResponse: boolean },
+  config: ReadOptions & { responseType?: 'json'; fullResponse: boolean },
   options?: QueryOptions<T | ApiResponse<T>>,
 ): QueryResult<T | ApiResponse<T>>;
 export function useGetQuery(
   key: unknown[],
   url: string,
-  config?: Options & Format,
+  config?: ReadOptions & Format,
   options?: { meta?: UseQueryOptions['meta']; placeholderData?: unknown },
 ): unknown {
   const scope = useSyncExternalStore(subscribeRequestScope, getRequestScope, () => 0);
-  const headers = useHeaderScope(config?.headers);
+  const safeUrl = maskUrl(url);
+  const params = config?.params;
+  const hidden = Object.entries(params ?? {}).filter(([name]) => isSensitiveKey(name));
+  const privateParams =
+    safeUrl === url && !hidden.length ? '' : JSON.stringify([safeUrl === url ? null : url, hidden]);
+  const headers = useHeaderScope(config?.headers, privateParams);
   const queryKey = [
     ...key,
-    url,
-    config?.params,
+    safeUrl,
+    params && maskParams(params),
+    config?.successKey,
     config?.responseType,
     config?.fullResponse,
     config?.credentials,
@@ -104,11 +135,17 @@ export function useGetQuery(
   // 配置可能包含认证信息，缓存键只包含上面提取的请求身份及影响结果的参数。
   const queryFn = async ({ signal }: { signal: AbortSignal }) => {
     if (scope !== getRequestScope()) throw new DOMException('身份已切换', 'AbortError');
-    const result = await request({ ...config, method: 'GET', url, signal });
+    const result = await requestForQuery({ ...config, method: 'GET', url, signal });
     return result === undefined ? null : result;
   };
   // 分页允许保留上次结果，但身份变化时不得把旧用户数据作为占位内容。
-  const identity = JSON.stringify([scope, headers, config?.skipAuth, config?.credentials]);
+  const identity = JSON.stringify([
+    scope,
+    headers,
+    config?.skipAuth,
+    config?.credentials,
+    config?.successKey,
+  ]);
   const placeholder = options?.placeholderData;
   return useQuery<unknown>({
     ...options,
@@ -153,7 +190,7 @@ function createUseMutation<DefaultVariables>(method: 'POST' | 'PUT' | 'PATCH' | 
     return useMutation({
       ...options,
       mutationFn: (variables: V) =>
-        request({
+        requestForQuery({
           ...config,
           method,
           url: typeof url === 'function' ? url(variables) : url,
