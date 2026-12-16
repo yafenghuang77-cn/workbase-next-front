@@ -277,18 +277,18 @@ export class HttpClient {
         logError(monitor, error);
       }
 
-      // 处理取消和超时错误
+      // 处理超时错误（可能是 TimeoutError 或包含 timeout 的 AbortError）
+      if (error instanceof TimeoutError || (error instanceof Error && isTimeoutError(error))) {
+        const timeoutError = new HttpError('请求超时', { url, cause: error as Error });
+        httpEvents.emit('timeout', timeoutError);
+        httpEvents.emit('error', timeoutError);
+        throw timeoutError;
+      }
+
+      // 处理取消错误
       if (error instanceof Error && error.name === 'AbortError') {
-        if (error instanceof TimeoutError || isTimeoutError(error)) {
-          const timeoutError =
-            error instanceof HttpError ? error : new HttpError('请求超时', { url, cause: error });
-          httpEvents.emit('timeout', timeoutError);
-          httpEvents.emit('error', timeoutError);
-          throw timeoutError;
-        } else {
-          httpEvents.emit('cancel', undefined);
-          throw error;
-        }
+        httpEvents.emit('cancel', undefined);
+        throw error;
       }
 
       // 网络错误（检查是否为 fetch 相关的 TypeError）
