@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 
+import { HttpError } from '@/models/http';
 import { httpEvents } from '@/utils/http/events';
 
 /**
@@ -37,9 +38,8 @@ export function QueryProvider({ children }: QueryProviderProps) {
             // 智能重试：4xx 不重试，5xx 和网络错误重试
             retry: (failureCount, error) => {
               // 客户端错误不重试
-              if (error instanceof Error && 'status' in error) {
-                const status = (error as { status?: number }).status;
-                if (status && status >= 400 && status < 500) {
+              if (error instanceof HttpError && error.status) {
+                if (error.status >= 400 && error.status < 500) {
                   return false;
                 }
               }
@@ -62,15 +62,16 @@ export function QueryProvider({ children }: QueryProviderProps) {
         },
         queryCache: new QueryCache({
           onError: (error) => {
-            // 触发全局错误事件
-            if (error instanceof Error) {
+            // HTTP 错误已经在 client 中触发过 error 事件，避免重复
+            // 这里只处理非 HTTP 错误（如本地验证失败等）
+            if (!(error instanceof HttpError)) {
               httpEvents.emit('error', error);
             }
           },
         }),
         mutationCache: new MutationCache({
           onError: (error) => {
-            // 触发全局错误事件
+            // 变更错误通常需要触发事件，因为可能绕过 HTTP client
             if (error instanceof Error) {
               httpEvents.emit('error', error);
             }
