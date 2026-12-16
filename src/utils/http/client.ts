@@ -206,14 +206,21 @@ export class HttpClient {
           AbortSignal as unknown as { any: (signals: AbortSignal[]) => AbortSignal }
         ).any(signals);
       } else {
-        // 降级：手动合并 signal，传递 abort reason
+        // 降级：手动合并 signal
+        // 旧浏览器不支持 signal.reason，只能检测 abort 状态
         const mergedController = new AbortController();
         const userSignal = config.signal; // 类型收窄
 
-        controller.signal.addEventListener('abort', () =>
-          mergedController.abort(controller.signal.reason),
-        );
-        userSignal.addEventListener('abort', () => mergedController.abort(userSignal.reason));
+        controller.signal.addEventListener('abort', () => {
+          if (!mergedController.signal.aborted) {
+            mergedController.abort();
+          }
+        });
+        userSignal.addEventListener('abort', () => {
+          if (!mergedController.signal.aborted) {
+            mergedController.abort();
+          }
+        });
 
         finalSignal = mergedController.signal;
       }
