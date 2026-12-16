@@ -23,7 +23,8 @@ export function isApiResponse<T = unknown>(body: unknown): body is ApiResponse<T
   if (typeof body !== 'object' || body === null) {
     return false;
   }
-  return typeof (body as { code?: unknown }).code === 'number';
+  const obj = body as { code?: unknown; data?: unknown; message?: unknown };
+  return typeof obj.code === 'number' && 'data' in obj && typeof obj.message === 'string';
 }
 
 /**

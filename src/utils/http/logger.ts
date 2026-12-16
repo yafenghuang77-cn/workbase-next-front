@@ -115,28 +115,25 @@ export function logResponse(monitor: RequestMonitor, status: number): void {
 
 /**
  * 记录错误日志
- * 只记录错误名称和消息，不记录堆栈，避免暴露内部实现
+ * 生产环境记录错误以便排查问题，但只记录错误名称和消息，不记录完整堆栈
  */
 export function logError(monitor: RequestMonitor, error: Error): void {
-  if (!isDevelopment()) {
-    return;
-  }
-
   const duration = monitor.duration ?? Date.now() - monitor.startTime;
 
-  logger.error(
-    {
-      requestId: monitor.requestId,
-      method: monitor.method,
-      url: monitor.url,
-      duration,
-      error: {
-        name: error.name,
-        message: error.message,
-      },
+  const logData = {
+    requestId: monitor.requestId,
+    method: monitor.method,
+    url: monitor.url,
+    duration,
+    error: {
+      name: error.name,
+      message: error.message,
+      // 生产环境记录堆栈前3行以便定位，开发环境记录完整堆栈
+      stack: isDevelopment() ? error.stack : error.stack?.split('\n').slice(0, 3).join('\n'),
     },
-    `[Error] ${monitor.method} ${monitor.url} (${duration}ms)`,
-  );
+  };
+
+  logger.error(logData, `[Error] ${monitor.method} ${monitor.url} (${duration}ms)`);
 }
 
 /**

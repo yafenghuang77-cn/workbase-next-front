@@ -231,3 +231,66 @@ test('被取消的旧请求不会清除新请求的去重记录', async () => {
   await expect(third).resolves.toBe('third');
   expect(deduplicationManager.getPendingCount()).toBe(0);
 });
+
+test('响应体缺少 data 字段时报错', async () => {
+  const { fetchMock, pending } = createFetchMock();
+  vi.stubGlobal('fetch', fetchMock);
+
+  const onError = listen(
+    (callback) => httpEvents.onError(callback),
+    (callback) => httpEvents.offError(callback),
+  );
+  disposers.push(onError.dispose);
+
+  const settled = settle(client.get('/api/invalid', { deduplicate: false }));
+  pending[0]?.resolve(jsonResponse({ code: 0 }));
+
+  const error = await settled;
+  expect(error).toMatchObject({ message: '响应结构不符合约定' });
+  expect(onError.callback).toHaveBeenCalled();
+});
+
+test('响应体缺少 message 字段时报错', async () => {
+  const { fetchMock, pending } = createFetchMock();
+  vi.stubGlobal('fetch', fetchMock);
+
+  const settled = settle(client.get('/api/invalid', { deduplicate: false }));
+  pending[0]?.resolve(jsonResponse({ code: 0, data: 'test' }));
+
+  const error = await settled;
+  expect(error).toMatchObject({ message: '响应结构不符合约定' });
+});
+
+test('请求数据包含循环引用时序列化失败', async () => {
+  const { fetchMock } = createFetchMock();
+  vi.stubGlobal('fetch', fetchMock);
+
+  const onError = listen(
+    (callback) => httpEvents.onError(callback),
+    (callback) => httpEvents.offError(callback),
+  );
+  disposers.push(onError.dispose);
+
+  const circular: { self?: unknown } = {};
+  circular.self = circular;
+
+  const settled = settle(client.post('/api/test', circular, { deduplicate: false }));
+  const error = await settled;
+
+  expect(error).toMatchObject({ message: '请求数据序列化失败' });
+  expect(onError.callback).toHaveBeenCalled();
+});
+
+test('GET 和 POST 同一 URL 不会互相取消', async () => {
+  const { fetchMock, pending } = createFetchMock();
+  vi.stubGlobal('fetch', fetchMock);
+
+  const getRequest = client.get('/api/resource');
+  const postRequest = client.post('/api/resource', { name: 'test' });
+
+  pending[0]?.resolve(jsonResponse({ code: 0, data: 'get-result', message: '' }));
+  pending[1]?.resolve(jsonResponse({ code: 0, data: 'post-result', message: '' }));
+
+  await expect(getRequest).resolves.toBe('get-result');
+  await expect(postRequest).resolves.toBe('post-result');
+});

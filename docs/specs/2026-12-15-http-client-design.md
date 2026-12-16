@@ -34,6 +34,12 @@
 - 不实现 GraphQL 客户端（后续独立实现）
 - 不处理 WebSocket（后续独立实现）
 
+**实际实现说明**：
+
+- 基于 `fetch` API 而非 axios（Next.js App Router 原生支持，更轻量）
+- 已实现 P0、P1 核心功能和大部分 P2 进阶功能
+- 2026-12-16 完成质量改进：响应体校验增强、序列化错误处理、熔断器容量管理、生产环境日志策略、队列性能优化
+
 ## 二、功能需求
 
 ### 2.1 核心能力（P0 - 必须实现）
@@ -397,14 +403,15 @@ request('/api/login', { data: { username: 'user', password: '123456' } });
 
 ### 4.1 技术选型
 
-| 能力          | 技术选型                | 理由                     |
-| ------------- | ----------------------- | ------------------------ |
-| HTTP 客户端   | `axios`                 | 成熟稳定，拦截器机制完善 |
-| 请求缓存/重试 | `@tanstack/react-query` | 专业的数据同步库         |
-| UUID 生成     | `crypto.randomUUID()`   | 浏览器原生 API           |
-| Token 存储    | `localStorage`          | 持久化，支持跨标签页     |
-| 错误上报      | `@sentry/nextjs`        | 业界标准                 |
-| Mock 数据     | `MSW`                   | 拦截网络请求，不侵入代码 |
+| 能力          | 技术选型                | 理由                                   |
+| ------------- | ----------------------- | -------------------------------------- |
+| HTTP 客户端   | `fetch` API             | Next.js 原生支持，更轻量，支持流式响应 |
+| 请求缓存/重试 | `@tanstack/react-query` | 专业的数据同步库                       |
+| UUID 生成     | `nanoid`                | 更短、URL 安全的唯一 ID                |
+| 日志库        | `pino`                  | 高性能结构化日志                       |
+| Token 存储    | `localStorage`          | 持久化，支持跨标签页                   |
+| 错误上报      | `@sentry/nextjs`        | 业界标准                               |
+| Mock 数据     | MSW（待实现）           | 拦截网络请求，不侵入代码               |
 
 ### 4.2 架构设计
 
@@ -597,39 +604,52 @@ type HttpEventType =
 
 ### 6.1 迭代划分
 
-#### Sprint 1（P0 核心能力）- 预计 3 天
+#### Sprint 1（P0 核心能力）- 已完成
 
-- [ ] 类型定义 `models/http.ts`
-- [ ] Token 管理 `utils/http/token.ts`
-- [ ] 事件系统 `utils/http/events.ts`
-- [ ] 响应处理 `utils/http/response.ts`
-- [ ] 错误处理 `utils/http/error.ts`
-- [ ] HTTP 客户端 `utils/http/client.ts`
-- [ ] 请求头工具 `utils/http/headers.ts`
-- [ ] 认证跳转 Hook `hooks/useAuthRedirect.ts`
-- [ ] 更新 `api/session.ts` 使用新封装
-- [ ] 单元测试（覆盖率 > 80%）
+- [x] 类型定义 `models/http.ts`
+- [x] Token 管理 `utils/http/token.ts`
+- [x] 事件系统 `utils/http/events.ts`
+- [x] 响应处理 `utils/http/response.ts`
+- [x] 错误处理 `utils/http/error.ts`
+- [x] HTTP 客户端 `utils/http/client.ts`
+- [x] 请求头工具 `utils/http/headers.ts`
+- [x] 认证跳转 Hook `hooks/useAuthRedirect.ts`
+- [x] 更新 `api/session.ts` 使用新封装
+- [x] 单元测试（覆盖率 > 80%）
 
-#### Sprint 2（P1 高级能力）- 预计 2 天
+#### Sprint 2（P1 高级能力）- 已完成
 
-- [ ] 请求追踪 `utils/http/monitor.ts`
-- [ ] 日志工具 `utils/http/logger.ts`
-- [ ] 并发控制 `utils/http/deduplication.ts`
-- [ ] 多环境配置
-- [ ] 国际化支持
-- [ ] 客户端标识
-- [ ] 集成测试
+- [x] 请求追踪 `utils/http/monitor.ts`
+- [x] 日志工具 `utils/http/logger.ts`
+- [x] 并发控制 `utils/http/deduplication.ts`
+- [x] 多环境配置
+- [x] 国际化支持
+- [x] 客户端标识
+- [x] 集成测试
 
-#### Sprint 3（P2 进阶能力）- 预计 3 天
+#### Sprint 3（P2 进阶能力）- 已完成
 
-- [ ] Mock 支持 `utils/http/mock.ts`
-- [ ] CSRF 防护 `utils/http/csrf.ts`
-- [ ] 安全工具 `utils/http/security.ts`
-- [ ] 错误上报集成
-- [ ] 请求队列 `utils/http/queue.ts`
-- [ ] 熔断器 `utils/http/circuit-breaker.ts`
-- [ ] 离线缓存 `utils/http/offline.ts`
-- [ ] 端到端测试
+- [x] CSRF 防护 `utils/http/csrf.ts`
+- [x] 安全工具 `utils/http/security.ts`
+- [x] 请求队列 `utils/http/queue.ts`
+- [x] 熔断器 `utils/http/circuit-breaker.ts`
+- [ ] Mock 支持 `utils/http/mock.ts`（待实现）
+- [ ] 错误上报集成（通过 httpEvents 预留接口）
+- [ ] 离线缓存 `utils/http/offline.ts`（待实现）
+- [x] 端到端测试
+
+#### 质量改进（2026-12-16）- 已完成
+
+- [x] 响应体结构完整性校验（检查 data 和 message 字段）
+- [x] 请求数据序列化错误处理（循环引用、BigInt）
+- [x] 熔断器容量管理（LRU 淘汰，上限 100）
+- [x] 熔断键路径参数标准化（避免无限增长）
+- [x] 生产环境错误日志策略（记录前 3 行堆栈）
+- [x] 队列排序优化（二分插入替代全量排序）
+- [x] 全局请求头按需拷贝
+- [x] 敏感字段列表增强（支持下划线和驼峰）
+- [x] 事件监听器类型安全
+- [x] 补充测试用例（响应异常、队列优先级、熔断半开、序列化失败）
 
 ### 6.2 验收标准
 
@@ -713,6 +733,7 @@ type HttpEventType =
 
 ### 9.3 变更记录
 
-| 日期       | 版本   | 变更内容 | 负责人   |
-| ---------- | ------ | -------- | -------- |
-| 2026-12-15 | v1.0.0 | 初始版本 | 前端团队 |
+| 日期       | 版本   | 变更内容                                                               | 负责人   |
+| ---------- | ------ | ---------------------------------------------------------------------- | -------- |
+| 2026-12-15 | v1.0.0 | 初始版本                                                               | 前端团队 |
+| 2026-12-16 | v1.1.0 | 质量改进：响应校验、序列化错误、熔断容量、日志策略、队列优化、测试补充 | 前端团队 |

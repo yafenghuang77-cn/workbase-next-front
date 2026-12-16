@@ -15,7 +15,7 @@ type EventCallback<T = unknown> = (data: T) => void;
  */
 export class HttpEventEmitter {
   private static instance: HttpEventEmitter | undefined;
-  private listeners: Map<string, Set<EventCallback<unknown>>>;
+  private listeners: Map<string, Set<EventCallback>>;
 
   private constructor() {
     this.listeners = new Map();
@@ -38,7 +38,7 @@ export class HttpEventEmitter {
     }
     const callbacks = this.listeners.get(event);
     if (callbacks) {
-      callbacks.add(callback as EventCallback<unknown>);
+      callbacks.add(callback as EventCallback);
     }
   }
 
@@ -48,7 +48,7 @@ export class HttpEventEmitter {
   public off<T = unknown>(event: HttpEventType, callback: EventCallback<T>): void {
     const callbacks = this.listeners.get(event);
     if (callbacks) {
-      callbacks.delete(callback as EventCallback<unknown>);
+      callbacks.delete(callback as EventCallback);
       if (callbacks.size === 0) {
         this.listeners.delete(event);
       }

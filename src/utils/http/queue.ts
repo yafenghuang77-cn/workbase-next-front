@@ -59,15 +59,27 @@ class RequestQueue {
    */
   public enqueue<T>(task: () => Promise<T>, priority: number = 0): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-      this.queue.push({
+      const queueTask: QueueTask = {
         execute: task,
         resolve: resolve as (value: unknown) => void,
         reject,
         priority,
-      });
+      };
 
-      // 按优先级排序（优先级高的在前），排序必须稳定以保持同级任务的先后顺序
-      this.queue.sort((a, b) => b.priority - a.priority);
+      // 二分查找插入位置：优先级高的在前，同优先级保持先后顺序
+      let left = 0;
+      let right = this.queue.length;
+      while (left < right) {
+        const mid = (left + right) >>> 1;
+        const midTask = this.queue[mid];
+        if (midTask && midTask.priority >= priority) {
+          left = mid + 1;
+        } else {
+          right = mid;
+        }
+      }
+      this.queue.splice(left, 0, queueTask);
+
       this.processQueue();
     });
   }

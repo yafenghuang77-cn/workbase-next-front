@@ -68,7 +68,7 @@ test('响应日志不记录响应体', () => {
   expect(record?.payload).not.toHaveProperty('data');
 });
 
-test('错误日志不记录堆栈', () => {
+test('错误日志在开发环境记录完整堆栈', () => {
   vi.stubEnv('NODE_ENV', 'development');
   const error = new Error('boom');
   error.stack = 'Error: boom\n    at secretInternalFunction (/app/src/private.ts:1:1)';
@@ -77,16 +77,28 @@ test('错误日志不记录堆栈', () => {
 
   const record = pinoMocks.records[0];
   expect(record?.level).toBe('error');
-  expect(record?.payload['error']).toEqual({ name: 'Error', message: 'boom' });
-  expect(JSON.stringify(record)).not.toContain('secretInternalFunction');
+  const errorPayload = record?.payload['error'] as {
+    name: string;
+    message: string;
+    stack?: string;
+  };
+  expect(errorPayload).toMatchObject({ name: 'Error', message: 'boom' });
+  expect(errorPayload.stack).toContain('secretInternalFunction');
 });
 
-test('非开发环境不输出任何日志', () => {
+test('错误日志在生产环境只记录前3行堆栈', () => {
   vi.stubEnv('NODE_ENV', 'production');
+  const error = new Error('boom');
+  error.stack = 'Error: boom\n    at line1\n    at line2\n    at line3\n    at line4\n    at line5';
 
-  logRequest(monitor, { Authorization: 'Bearer secret-token-value' });
-  logResponse(monitor, 200);
-  logError(monitor, new Error('boom'));
+  logError(monitor, error);
 
-  expect(pinoMocks.records).toHaveLength(0);
+  const record = pinoMocks.records[0];
+  expect(record?.level).toBe('error');
+  const errorPayload = record?.payload['error'] as { stack?: string };
+  const stack = errorPayload.stack ?? '';
+  expect(stack.split('\n')).toHaveLength(3);
+  expect(stack).toContain('line1');
+  expect(stack).toContain('line2');
+  expect(stack).not.toContain('line4');
 });

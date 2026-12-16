@@ -183,6 +183,7 @@ class CircuitBreaker {
 class CircuitBreakerManager {
   private static instance: CircuitBreakerManager | undefined;
   private breakers: Map<string, CircuitBreaker>;
+  private readonly maxBreakers = 100;
 
   private constructor() {
     this.breakers = new Map();
@@ -194,16 +195,38 @@ class CircuitBreakerManager {
   }
 
   /**
+   * LRU 淘汰：删除最早未使用的熔断器
+   */
+  private evictOldest(): void {
+    // Map 迭代顺序为插入顺序，第一个即为最早的
+    const firstKey = this.breakers.keys().next().value;
+    if (firstKey !== undefined) {
+      this.breakers.delete(firstKey);
+    }
+  }
+
+  /**
    * 获取或创建熔断器
+   * 达到容量上限时淘汰最早的熔断器
    */
   public getBreaker(key: string, config?: Partial<CircuitBreakerConfig>): CircuitBreaker {
-    if (!this.breakers.has(key)) {
-      this.breakers.set(key, new CircuitBreaker(config));
+    // 已存在时移到末尾（LRU 更新）
+    if (this.breakers.has(key)) {
+      const breaker = this.breakers.get(key);
+      if (breaker) {
+        this.breakers.delete(key);
+        this.breakers.set(key, breaker);
+        return breaker;
+      }
     }
-    const breaker = this.breakers.get(key);
-    if (!breaker) {
-      throw new Error(`Failed to create circuit breaker for ${key}`);
+
+    // 容量检查
+    if (this.breakers.size >= this.maxBreakers) {
+      this.evictOldest();
     }
+
+    const breaker = new CircuitBreaker(config);
+    this.breakers.set(key, breaker);
     return breaker;
   }
 

@@ -41,8 +41,16 @@ export function clearGlobalHeaders(): void {
 /**
  * 合并请求头
  * 优先级：局部 > 全局
+ * 只在实际需要时才拷贝 globalHeaders
  */
 export function mergeHeaders(...headers: Array<GlobalHeaders | undefined>): GlobalHeaders {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-return
-  return Object.assign({}, ...headers.filter(Boolean));
+  const filtered = headers.filter((h): h is GlobalHeaders => h !== undefined);
+  if (filtered.length === 0) {
+    return {};
+  }
+  const result: GlobalHeaders = {};
+  for (const header of filtered) {
+    Object.assign(result, header);
+  }
+  return result;
 }

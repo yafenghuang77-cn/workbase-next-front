@@ -28,7 +28,8 @@ export type RequestOptions = Omit<RequestConfig, 'url' | 'method'>;
  * 判断错误是否计入熔断统计
  *
  * 只统计传输层故障：网络错误、超时、5xx。
- * 取消、4xx 和业务错误是调用方或数据本身的问题，不应触发熔断
+ * 取消、4xx 和业务错误是调用方或数据本身的问题，不应触发熔断。
+ * 业务错误（code !== 0）包含 code 字段，表示响应已经到达业务层，不属于传输层故障。
  */
 function isCircuitFailure(error: unknown): boolean {
   if (error instanceof Error && isCancelError(error)) {
@@ -189,6 +190,25 @@ export class HttpClient {
   }
 
   /**
+   * 标准化熔断键：将路径参数替换为占位符
+   * /api/users/123 → /api/users/:id
+   * /api/orders/456/items/789 → /api/orders/:id/items/:id
+   */
+  private normalizeBreakerKey(url: string, method: string): string {
+    // 去掉 query string
+    const queryIndex = url.indexOf('?');
+    const path = queryIndex === -1 ? url : url.slice(0, queryIndex);
+
+    // 将连续数字、UUID 替换为 :id
+    const normalized = path.replace(
+      /\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\/\d+/gi,
+      '/:id',
+    );
+
+    return `${method} ${normalized}`;
+  }
+
+  /**
    * 发送请求：超时控制 + 熔断
    */
   private async send<T>(
@@ -199,9 +219,8 @@ export class HttpClient {
     monitor: RequestMonitor,
     controller: AbortController,
   ): Promise<T | ApiResponse<T>> {
-    // 熔断器按接口维度统计，不区分查询参数
-    const queryIndex = url.indexOf('?');
-    const breakerKey = `${fetchOptions.method ?? 'GET'} ${queryIndex === -1 ? url : url.slice(0, queryIndex)}`;
+    // 熔断器按标准化接口维度统计，路径参数替换为占位符
+    const breakerKey = this.normalizeBreakerKey(url, fetchOptions.method ?? 'GET');
     const breaker = circuitBreakerManager.getBreaker(breakerKey, { isFailure: isCircuitFailure });
 
     try {
@@ -294,7 +313,18 @@ export class HttpClient {
     // 添加请求体
     if (config.data) {
       if (headers['Content-Type'] === 'application/json') {
-        fetchOptions.body = JSON.stringify(config.data);
+        try {
+          fetchOptions.body = JSON.stringify(config.data);
+        } catch (error) {
+          const serializationError = new HttpError('请求数据序列化失败', {
+            url,
+            method,
+            requestId: monitor.requestId,
+            ...(error instanceof Error && { cause: error }),
+          });
+          httpEvents.emit('error', serializationError);
+          throw serializationError;
+        }
       } else {
         fetchOptions.body = config.data as BodyInit;
       }
