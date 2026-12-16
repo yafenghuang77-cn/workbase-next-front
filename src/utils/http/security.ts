@@ -48,16 +48,12 @@ function isSensitiveKey(key: string, sensitiveKeys: string[]): boolean {
 
 /**
  * 脱敏单个值
+ * 敏感值一律整体替换，不保留首尾字符：
+ * Token、密钥的片段也可能被用于关联或还原
  */
 function maskValue(value: unknown, maskChar: string): string {
-  if (typeof value === 'string') {
-    if (value.length <= 4) {
-      return maskChar.repeat(value.length);
-    }
-    // 保留前后各 2 个字符
-    return (
-      value.substring(0, 2) + maskChar.repeat(value.length - 4) + value.substring(value.length - 2)
-    );
+  if (typeof value === 'string' && value.length === 0) {
+    return '';
   }
   return maskChar.repeat(8);
 }

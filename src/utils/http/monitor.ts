@@ -29,27 +29,32 @@ export function createRequestMonitor(url: string, method: string): RequestMonito
 
 /**
  * 完成请求监控
+ *
+ * 原地更新 monitor 对象：调用方持有同一个引用，
+ * 这样后续日志才能读到真实的 duration。
+ * 已完成的 monitor 不会被重复覆盖，避免错误路径把真实状态改写为失败。
  */
 export function finishRequestMonitor(
   monitor: RequestMonitor,
   status?: number,
   success?: boolean,
 ): RequestMonitor {
+  if (monitor.endTime !== undefined) {
+    return monitor;
+  }
+
   const endTime = Date.now();
-  const result: RequestMonitor = {
-    ...monitor,
-    endTime,
-    duration: endTime - monitor.startTime,
-  };
+  monitor.endTime = endTime;
+  monitor.duration = endTime - monitor.startTime;
 
   if (status !== undefined) {
-    result.status = status;
+    monitor.status = status;
   }
   if (success !== undefined) {
-    result.success = success;
+    monitor.success = success;
   }
 
-  return result;
+  return monitor;
 }
 
 /**

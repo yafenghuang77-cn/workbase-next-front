@@ -14,7 +14,7 @@ type EventCallback<T = unknown> = (data: T) => void;
  * HTTP 事件发射器
  */
 export class HttpEventEmitter {
-  private static instance: HttpEventEmitter;
+  private static instance: HttpEventEmitter | undefined;
   private listeners: Map<string, Set<EventCallback<unknown>>>;
 
   private constructor() {
@@ -25,9 +25,7 @@ export class HttpEventEmitter {
    * 获取单例实例
    */
   public static getInstance(): HttpEventEmitter {
-    if (!HttpEventEmitter.instance) {
-      HttpEventEmitter.instance = new HttpEventEmitter();
-    }
+    HttpEventEmitter.instance ??= new HttpEventEmitter();
     return HttpEventEmitter.instance;
   }
 
@@ -95,11 +93,8 @@ export class HttpEventEmitter {
    * 重置单例（仅用于测试）
    */
   public static resetInstance(): void {
-    if (HttpEventEmitter.instance) {
-      HttpEventEmitter.instance.removeAllListeners();
-    }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
-    HttpEventEmitter.instance = null as any;
+    HttpEventEmitter.instance?.removeAllListeners();
+    HttpEventEmitter.instance = undefined;
   }
 }
 

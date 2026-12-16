@@ -19,7 +19,7 @@ import { tokenManager } from './token';
  * HTTP 客户端类
  */
 export class HttpClient {
-  private static instance: HttpClient;
+  private static instance: HttpClient | undefined;
   private baseURL: string;
   private timeout: number;
   private defaultHeaders: Record<string, string>;
@@ -36,9 +36,7 @@ export class HttpClient {
    * 获取单例实例
    */
   public static getInstance(): HttpClient {
-    if (!HttpClient.instance) {
-      HttpClient.instance = new HttpClient();
-    }
+    HttpClient.instance ??= new HttpClient();
     return HttpClient.instance;
   }
 
@@ -266,7 +264,7 @@ export class HttpClient {
       const result = await this.handleResponse<T>(response, config, monitor);
 
       // 记录成功响应日志
-      logResponse(monitor, response.status, result);
+      logResponse(monitor, response.status);
 
       return result;
     } catch (error) {
@@ -275,10 +273,8 @@ export class HttpClient {
         logError(monitor, error);
       }
 
-      // 更新监控状态为失败
-      if (monitor) {
-        finishRequestMonitor(monitor, 0, false);
-      }
+      // 更新监控状态为失败（已完成的请求不会被覆盖）
+      finishRequestMonitor(monitor, 0, false);
 
       // 处理超时错误（使用标记变量确保旧浏览器也能正确识别）
       if (
@@ -317,7 +313,7 @@ export class HttpClient {
       // 统一清理资源
       clearTimeout(timeoutId);
       if (deduplicationKey) {
-        deduplicationManager.finish(deduplicationKey);
+        deduplicationManager.finish(deduplicationKey, controller);
       }
     }
   }
@@ -399,8 +395,7 @@ export class HttpClient {
    * 重置单例（仅用于测试）
    */
   public static resetInstance(): void {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
-    HttpClient.instance = null as any;
+    HttpClient.instance = undefined;
   }
 }
 

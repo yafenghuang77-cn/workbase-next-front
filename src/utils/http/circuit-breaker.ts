@@ -142,7 +142,7 @@ class CircuitBreaker {
  * 熔断器管理器
  */
 class CircuitBreakerManager {
-  private static instance: CircuitBreakerManager;
+  private static instance: CircuitBreakerManager | undefined;
   private breakers: Map<string, CircuitBreaker>;
 
   private constructor() {
@@ -150,9 +150,7 @@ class CircuitBreakerManager {
   }
 
   public static getInstance(): CircuitBreakerManager {
-    if (!CircuitBreakerManager.instance) {
-      CircuitBreakerManager.instance = new CircuitBreakerManager();
-    }
+    CircuitBreakerManager.instance ??= new CircuitBreakerManager();
     return CircuitBreakerManager.instance;
   }
 
@@ -191,8 +189,7 @@ class CircuitBreakerManager {
     if (CircuitBreakerManager.instance) {
       CircuitBreakerManager.instance.clear();
     }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
-    CircuitBreakerManager.instance = null as any;
+    CircuitBreakerManager.instance = undefined;
   }
 }
 

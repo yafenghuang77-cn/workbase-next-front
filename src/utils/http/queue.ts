@@ -17,7 +17,7 @@ interface QueueTask<T> {
  * 请求队列管理器
  */
 class RequestQueue {
-  private static instance: RequestQueue;
+  private static instance: RequestQueue | undefined;
   private queue: Array<QueueTask<unknown>>;
   private running: number;
   private maxConcurrent: number;
@@ -29,9 +29,7 @@ class RequestQueue {
   }
 
   public static getInstance(maxConcurrent?: number): RequestQueue {
-    if (!RequestQueue.instance) {
-      RequestQueue.instance = new RequestQueue(maxConcurrent);
-    }
+    RequestQueue.instance ??= new RequestQueue(maxConcurrent);
     return RequestQueue.instance;
   }
 
@@ -140,8 +138,7 @@ class RequestQueue {
     if (RequestQueue.instance) {
       RequestQueue.instance.clear();
     }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
-    RequestQueue.instance = null as any;
+    RequestQueue.instance = undefined;
   }
 }
 

@@ -25,7 +25,7 @@ export function generateRequestKey(url: string, method: string, data?: unknown):
  * 请求去重管理器
  */
 class DeduplicationManager {
-  private static instance: DeduplicationManager;
+  private static instance: DeduplicationManager | undefined;
   private pendingRequests: Map<string, AbortController>;
 
   private constructor() {
@@ -33,9 +33,7 @@ class DeduplicationManager {
   }
 
   public static getInstance(): DeduplicationManager {
-    if (!DeduplicationManager.instance) {
-      DeduplicationManager.instance = new DeduplicationManager();
-    }
+    DeduplicationManager.instance ??= new DeduplicationManager();
     return DeduplicationManager.instance;
   }
 
@@ -59,9 +57,15 @@ class DeduplicationManager {
 
   /**
    * 完成请求，移除记录
+   *
+   * 只有当前登记的 controller 与传入的一致时才移除：
+   * 被新请求取消的旧请求会晚于新请求进入清理，
+   * 若只按 key 删除，会把新请求的记录误删，导致后续相同请求不再去重
    */
-  public finish(key: string): void {
-    this.pendingRequests.delete(key);
+  public finish(key: string, controller: AbortController): void {
+    if (this.pendingRequests.get(key) === controller) {
+      this.pendingRequests.delete(key);
+    }
   }
 
   /**
@@ -86,8 +90,7 @@ class DeduplicationManager {
     if (DeduplicationManager.instance) {
       DeduplicationManager.instance.clear();
     }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
-    DeduplicationManager.instance = null as any;
+    DeduplicationManager.instance = undefined;
   }
 }
 

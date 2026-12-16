@@ -21,7 +21,7 @@ interface MockConfig {
  * Mock 管理器
  */
 class MockManager {
-  private static instance: MockManager;
+  private static instance: MockManager | undefined;
   private mocks: Map<string, MockConfig>;
   private enabled: boolean;
 
@@ -31,9 +31,7 @@ class MockManager {
   }
 
   public static getInstance(): MockManager {
-    if (!MockManager.instance) {
-      MockManager.instance = new MockManager();
-    }
+    MockManager.instance ??= new MockManager();
     return MockManager.instance;
   }
 
@@ -114,8 +112,7 @@ class MockManager {
     if (MockManager.instance) {
       MockManager.instance.clear();
     }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
-    MockManager.instance = null as any;
+    MockManager.instance = undefined;
   }
 }
 

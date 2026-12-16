@@ -71,8 +71,9 @@ export function QueryProvider({ children }: QueryProviderProps) {
         }),
         mutationCache: new MutationCache({
           onError: (error) => {
-            // 变更错误通常需要触发事件，因为可能绕过 HTTP client
-            if (error instanceof Error) {
+            // 变更请求的错误同样已经由 client 触发过 error 事件
+            // 这里只处理绕过 client 的非 HTTP 错误（如本地校验失败）
+            if (!(error instanceof HttpError)) {
               httpEvents.emit('error', error);
             }
           },

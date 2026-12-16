@@ -24,9 +24,23 @@ export function getCsrfTokenFromCookie(
 
   const cookies = document.cookie.split(';');
   for (const cookie of cookies) {
-    const [name, value] = cookie.trim().split('=');
-    if (name === cookieName) {
-      return decodeURIComponent(value ?? '');
+    // 只按第一个 '=' 分割：Cookie 值本身可能包含 '='（如 Base64 结尾）
+    const separatorIndex = cookie.indexOf('=');
+    if (separatorIndex === -1) {
+      continue;
+    }
+
+    const name = cookie.slice(0, separatorIndex).trim();
+    if (name !== cookieName) {
+      continue;
+    }
+
+    const rawValue = cookie.slice(separatorIndex + 1);
+    try {
+      return decodeURIComponent(rawValue);
+    } catch {
+      // 非法编码时返回原始值
+      return rawValue;
     }
   }
 

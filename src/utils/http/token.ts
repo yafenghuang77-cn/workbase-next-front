@@ -19,7 +19,7 @@ const DEFAULT_CONFIG: Required<TokenConfig> = {
  * Token 管理器
  */
 export class TokenManager {
-  private static instance: TokenManager;
+  private static instance: TokenManager | undefined;
   private token: string | null = null;
   private config: Required<TokenConfig>;
 
@@ -33,9 +33,7 @@ export class TokenManager {
    * 获取单例实例
    */
   public static getInstance(config?: TokenConfig): TokenManager {
-    if (!TokenManager.instance) {
-      TokenManager.instance = new TokenManager(config);
-    }
+    TokenManager.instance ??= new TokenManager(config);
     return TokenManager.instance;
   }
 
@@ -165,8 +163,7 @@ export class TokenManager {
     if (TokenManager.instance) {
       TokenManager.instance.clearToken();
     }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
-    TokenManager.instance = null as any;
+    TokenManager.instance = undefined;
   }
 }
 

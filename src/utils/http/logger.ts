@@ -7,6 +7,8 @@ import pino from 'pino';
 
 import type { RequestMonitor } from '@/models/http';
 
+import { maskHeaders } from './security';
+
 /**
  * 判断是否为开发环境
  */
@@ -60,6 +62,7 @@ const logger = createLogger();
 
 /**
  * 记录请求日志
+ * 请求头先脱敏再输出，避免 Token、Cookie 写入日志
  */
 export function logRequest(monitor: RequestMonitor, headers?: Record<string, string>): void {
   if (!isDevelopment()) {
@@ -72,7 +75,7 @@ export function logRequest(monitor: RequestMonitor, headers?: Record<string, str
       method: monitor.method,
       url: monitor.url,
       startTime: new Date(monitor.startTime).toISOString(),
-      headers,
+      headers: headers ? maskHeaders(headers) : undefined,
     },
     `[Request] ${monitor.method} ${monitor.url}`,
   );
@@ -80,8 +83,9 @@ export function logRequest(monitor: RequestMonitor, headers?: Record<string, str
 
 /**
  * 记录响应日志
+ * 不记录响应体：响应数据可能包含个人信息，按字段名脱敏无法覆盖
  */
-export function logResponse(monitor: RequestMonitor, status: number, data?: unknown): void {
+export function logResponse(monitor: RequestMonitor, status: number): void {
   if (!isDevelopment()) {
     return;
   }
@@ -99,7 +103,6 @@ export function logResponse(monitor: RequestMonitor, status: number, data?: unkn
       status,
       duration,
       success: isSuccess,
-      data: isDevelopment() ? data : undefined,
     },
     `[Response] ${monitor.method} ${monitor.url} ${status} (${duration}ms)`,
   );
@@ -107,6 +110,7 @@ export function logResponse(monitor: RequestMonitor, status: number, data?: unkn
 
 /**
  * 记录错误日志
+ * 只记录错误名称和消息，不记录堆栈，避免暴露内部实现
  */
 export function logError(monitor: RequestMonitor, error: Error): void {
   if (!isDevelopment()) {
@@ -124,7 +128,6 @@ export function logError(monitor: RequestMonitor, error: Error): void {
       error: {
         name: error.name,
         message: error.message,
-        stack: error.stack,
       },
     },
     `[Error] ${monitor.method} ${monitor.url} (${duration}ms)`,
