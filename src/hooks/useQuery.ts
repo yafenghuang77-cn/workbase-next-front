@@ -12,8 +12,8 @@ import { del, get, patch, post, put } from '@/utils/http/client';
 /**
  * GET 请求 Hook
  *
- * 注意：url 和 config 变化时需要手动更新 queryKey，例如：
- * useGetQuery(['users', userId, filters], `/users/${userId}`, { data: filters })
+ * queryKey 自动包含 url，确保 URL 变化时重新请求
+ * 如果 config.data 存在，也会包含在 queryKey 中
  */
 export function useGetQuery<T = unknown>(
   queryKey: unknown[],
@@ -21,9 +21,12 @@ export function useGetQuery<T = unknown>(
   config?: RequestConfig,
   options?: Omit<UseQueryOptions<T | ApiResponse<T>>, 'queryKey' | 'queryFn'>,
 ) {
+  // 自动将 url 和 config.data 加入 queryKey
+  const fullQueryKey = config?.data ? [...queryKey, url, config.data] : [...queryKey, url];
+
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
   return useQuery<T | ApiResponse<T>>({
-    queryKey,
+    queryKey: fullQueryKey,
     queryFn: () => get<T>(url, config),
     ...options,
   });

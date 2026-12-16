@@ -7,7 +7,7 @@
 
 import { useState } from 'react';
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 
 /**
@@ -32,8 +32,18 @@ export function QueryProvider({ children }: QueryProviderProps) {
             staleTime: 5 * 60 * 1000,
             // 缓存时间（10 分钟）
             gcTime: 10 * 60 * 1000,
-            // 失败重试次数
-            retry: 1,
+            // 智能重试：4xx 不重试，5xx 和网络错误重试
+            retry: (failureCount, error) => {
+              // 客户端错误不重试
+              if (error instanceof Error && 'status' in error) {
+                const status = (error as { status?: number }).status;
+                if (status && status >= 400 && status < 500) {
+                  return false;
+                }
+              }
+              // 最多重试 2 次
+              return failureCount < 2;
+            },
             // 重试延迟（指数退避）
             retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
             // 窗口聚焦时重新获取
@@ -48,6 +58,18 @@ export function QueryProvider({ children }: QueryProviderProps) {
             retry: 0,
           },
         },
+        queryCache: new QueryCache({
+          onError: (error) => {
+            // 全局错误处理
+            console.error('Query error:', error);
+          },
+        }),
+        mutationCache: new MutationCache({
+          onError: (error) => {
+            // 全局变更错误处理
+            console.error('Mutation error:', error);
+          },
+        }),
       }),
   );
 
