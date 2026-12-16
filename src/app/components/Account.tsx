@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 
-import { UserOutlined } from '@ant-design/icons';
+import { LoadingOutlined, UserOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import { useTranslations } from 'next-intl';
 
@@ -73,7 +73,9 @@ export default function Account({
           <span>{name ?? t('guest')}</span>
         )}
         {name && (
-          <Button loading={status === 'leaving'} onClick={signOut}>
+          // 不用 antd 的 loading：它要到下一帧才生效，
+          // 失败后立即重试的点击会被吞掉
+          <Button icon={status === 'leaving' ? <LoadingOutlined /> : undefined} onClick={signOut}>
             {t('logout')}
           </Button>
         )}

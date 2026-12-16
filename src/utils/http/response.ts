@@ -1,9 +1,12 @@
 /**
  * 响应处理工具
- * 处理 API 响应数据的解析和转换
+ * 校验 API 响应结构并判断业务是否成功
  */
 
 import type { ApiResponse, RequestConfig } from '@/models/http';
+import { HttpError } from '@/models/http';
+
+import { httpEvents } from './events';
 
 /**
  * 默认成功判断函数
@@ -13,18 +16,57 @@ export const defaultIsSuccess = (response: ApiResponse): boolean => {
 };
 
 /**
- * 处理响应数据
- * 根据配置返回 data 或完整响应
+ * 校验响应体是否符合 API 响应结构
+ * 响应体来自外部，按 unknown 处理，通过类型守卫后再使用
  */
-export function handleResponse<T>(
-  _response: Response,
+export function isApiResponse<T = unknown>(body: unknown): body is ApiResponse<T> {
+  if (typeof body !== 'object' || body === null) {
+    return false;
+  }
+  return typeof (body as { code?: unknown }).code === 'number';
+}
+
+/**
+ * 解析响应选项
+ */
+export interface ResolveResponseOptions {
+  config?: RequestConfig | undefined;
+  url: string;
+  requestId?: string | undefined;
+}
+
+/**
+ * 根据配置返回 data 或完整响应
+ * 业务失败时抛出 HttpError，并按配置决定是否触发 error 事件
+ */
+export function resolveApiResponse<T>(
   apiResponse: ApiResponse<T>,
-  config?: RequestConfig,
+  options: ResolveResponseOptions,
 ): T | ApiResponse<T> {
-  // 检查响应成功
+  const { config, url, requestId } = options;
   const isSuccess = config?.isSuccess ?? defaultIsSuccess;
+
   if (!isSuccess(apiResponse)) {
-    throw new Error(apiResponse.message || '请求失败');
+    const errorOptions: {
+      code: number;
+      url: string;
+      requestId?: string;
+    } = {
+      code: apiResponse.code,
+      url,
+    };
+
+    if (requestId !== undefined) {
+      errorOptions.requestId = requestId;
+    }
+
+    const error = new HttpError(apiResponse.message || '请求失败', errorOptions);
+
+    if (!config?.skipErrorNotify) {
+      httpEvents.emit('error', error);
+    }
+
+    throw error;
   }
 
   // 返回完整响应或仅返回 data
@@ -33,11 +75,4 @@ export function handleResponse<T>(
   }
 
   return apiResponse.data;
-}
-
-/**
- * 检查响应是否成功
- */
-export function isResponseSuccess(response: ApiResponse): boolean {
-  return defaultIsSuccess(response);
 }

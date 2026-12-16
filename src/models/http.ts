@@ -16,6 +16,12 @@ export interface ApiResponse<T = unknown> {
 }
 
 /**
+ * 请求结果类型
+ * 配置了 fullResponse: true 时返回完整响应，否则只返回 data
+ */
+export type ResponseOf<T, C> = C extends { fullResponse: true } ? ApiResponse<T> : T;
+
+/**
  * 请求配置扩展
  */
 export interface RequestConfig extends RequestInit {
@@ -35,6 +41,8 @@ export interface RequestConfig extends RequestInit {
   skipAuth?: boolean;
   /** 是否启用请求去重 */
   deduplicate?: boolean;
+  /** 队列优先级，数值大的先执行，默认 0 */
+  queuePriority?: number;
   /** Mock 延迟时间（毫秒） */
   mockDelay?: number;
   /** 自定义成功判断函数 */

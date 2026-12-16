@@ -7,7 +7,7 @@ import pino from 'pino';
 
 import type { RequestMonitor } from '@/models/http';
 
-import { maskHeaders } from './security';
+import { maskHeaders, maskSensitiveData } from './security';
 
 /**
  * 判断是否为开发环境
@@ -62,9 +62,13 @@ const logger = createLogger();
 
 /**
  * 记录请求日志
- * 请求头先脱敏再输出，避免 Token、Cookie 写入日志
+ * 请求头和请求体先脱敏再输出，避免 Token、Cookie、密码写入日志
  */
-export function logRequest(monitor: RequestMonitor, headers?: Record<string, string>): void {
+export function logRequest(
+  monitor: RequestMonitor,
+  headers?: Record<string, string>,
+  data?: unknown,
+): void {
   if (!isDevelopment()) {
     return;
   }
@@ -76,6 +80,7 @@ export function logRequest(monitor: RequestMonitor, headers?: Record<string, str
       url: monitor.url,
       startTime: new Date(monitor.startTime).toISOString(),
       headers: headers ? maskHeaders(headers) : undefined,
+      body: data === undefined ? undefined : maskSensitiveData(data),
     },
     `[Request] ${monitor.method} ${monitor.url}`,
   );

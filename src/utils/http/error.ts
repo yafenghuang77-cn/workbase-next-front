@@ -56,57 +56,68 @@ export function createHttpError(
 }
 
 /**
- * 处理 HTTP 错误
- * 根据错误类型触发相应事件
+ * 请求错误上下文
  */
-export function handleError(error: Error, requestId?: string): never {
-  // 请求取消
-  if (isCancelError(error)) {
-    httpEvents.emit('cancel', undefined);
-    throw error;
+export interface RequestErrorContext {
+  /** 请求 URL */
+  url: string;
+  /** 超时计时器是否已触发 */
+  isTimedOut: boolean;
+}
+
+/**
+ * 把请求过程中抛出的错误统一转换为请求错误，并触发对应事件
+ *
+ * - 超时：触发 timeout 和 error 事件
+ * - 取消：触发 cancel 事件，保留原始 AbortError 供调用方识别
+ * - 网络错误：触发 network 和 error 事件
+ * - 其他错误：包装为 HttpError 并触发 error 事件
+ *
+ * 已经是 HttpError 的错误直接返回：它在产生处已经触发过事件，不能重复触发
+ */
+export function toRequestError(error: unknown, context: RequestErrorContext): Error {
+  const { url, isTimedOut } = context;
+
+  if (error instanceof HttpError) {
+    return error;
   }
 
-  const httpError =
-    error instanceof HttpError
-      ? error
-      : createHttpError(error.message, {
-          ...(requestId !== undefined && { requestId }),
-          cause: error,
-        });
-
-  // 网络错误
-  if (isNetworkError(error)) {
-    httpEvents.emit('network', httpError);
-    httpEvents.emit('error', httpError);
-    throw httpError;
+  if (!(error instanceof Error)) {
+    const unknownError = new HttpError('请求失败', { url });
+    httpEvents.emit('error', unknownError);
+    return unknownError;
   }
 
   // 超时错误
-  if (isTimeoutError(error)) {
-    httpEvents.emit('timeout', httpError);
-    httpEvents.emit('error', httpError);
-    throw httpError;
+  if (isTimedOut || isTimeoutError(error)) {
+    const timeoutError = new HttpError('请求超时', { url, cause: error });
+    httpEvents.emit('timeout', timeoutError);
+    httpEvents.emit('error', timeoutError);
+    return timeoutError;
   }
 
-  // HTTP 状态码错误
-  if (httpError.status) {
-    // 401 未授权
-    if (httpError.status === 401) {
-      httpEvents.emit('unauthorized', undefined);
-    }
-    // 403 禁止访问
-    else if (httpError.status === 403) {
-      httpEvents.emit('forbidden', undefined);
-    }
+  // 请求取消
+  if (isCancelError(error)) {
+    httpEvents.emit('cancel', undefined);
+    return error;
   }
 
-  // 触发通用错误事件
+  // 网络错误
+  if (isNetworkError(error)) {
+    const networkError = new HttpError('网络连接失败', { url, cause: error });
+    httpEvents.emit('network', networkError);
+    httpEvents.emit('error', networkError);
+    return networkError;
+  }
+
+  const httpError = new HttpError(error.message || '请求失败', { url, cause: error });
   httpEvents.emit('error', httpError);
-  throw httpError;
+  return httpError;
 }
 
 /**
  * 格式化错误消息
+ * 提示用户可以采取的下一步
  */
 export function formatErrorMessage(error: HttpError): string {
   if (error.status === 401) {

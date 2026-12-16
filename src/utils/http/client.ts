@@ -7,13 +7,41 @@ import { env } from '@/config/env';
 import type { ApiResponse, RequestConfig, RequestMonitor } from '@/models/http';
 import { HttpError, TimeoutError } from '@/models/http';
 
+import { circuitBreakerManager, CircuitOpenError } from './circuit-breaker';
+import { addCsrfToken } from './csrf';
 import { deduplicationManager, generateRequestKey } from './deduplication';
-import { isTimeoutError } from './error';
+import { isCancelError, toRequestError } from './error';
 import { httpEvents } from './events';
 import { getGlobalHeaders, mergeHeaders } from './headers';
-import { logError, logRequest, logResponse } from './logger';
+import { logError, logRequest, logResponse, logWarning } from './logger';
 import { createRequestMonitor, finishRequestMonitor } from './monitor';
+import { requestQueue } from './queue';
+import { isApiResponse, resolveApiResponse } from './response';
 import { tokenManager } from './token';
+
+/**
+ * 单次请求的可选配置（不含 url 和 method）
+ */
+export type RequestOptions = Omit<RequestConfig, 'url' | 'method'>;
+
+/**
+ * 判断错误是否计入熔断统计
+ *
+ * 只统计传输层故障：网络错误、超时、5xx。
+ * 取消、4xx 和业务错误是调用方或数据本身的问题，不应触发熔断
+ */
+function isCircuitFailure(error: unknown): boolean {
+  if (error instanceof Error && isCancelError(error)) {
+    return false;
+  }
+  if (error instanceof HttpError) {
+    if (error.code !== undefined) {
+      return false;
+    }
+    return error.status === undefined || error.status >= 500;
+  }
+  return true;
+}
 
 /**
  * HTTP 客户端类
@@ -85,7 +113,29 @@ export class HttpClient {
     const mergedHeaders = mergeHeaders(globalHeaders, config?.headers);
     Object.assign(headers, mergedHeaders);
 
+    // 写操作自动携带 CSRF Token
+    addCsrfToken(headers, config?.method ?? 'GET');
+
     return headers;
+  }
+
+  /**
+   * 创建响应内容无效的错误并触发事件
+   */
+  private createInvalidResponseError(
+    message: string,
+    response: Response,
+    monitor: RequestMonitor,
+    cause?: unknown,
+  ): HttpError {
+    const error = new HttpError(message, {
+      status: response.status,
+      url: response.url,
+      requestId: monitor.requestId,
+      ...(cause instanceof Error && { cause }),
+    });
+    httpEvents.emit('error', error);
+    return error;
   }
 
   /**
@@ -93,30 +143,19 @@ export class HttpClient {
    */
   private async handleResponse<T>(
     response: Response,
-    config?: RequestConfig,
-    monitor?: RequestMonitor,
+    config: RequestConfig,
+    monitor: RequestMonitor,
   ): Promise<T | ApiResponse<T>> {
     // 更新监控
-    if (monitor) {
-      finishRequestMonitor(monitor, response.status, response.ok);
-    }
+    finishRequestMonitor(monitor, response.status, response.ok);
 
     // 检查 HTTP 状态
     if (!response.ok) {
-      const errorOptions: {
-        status: number;
-        url: string;
-        requestId?: string;
-      } = {
+      const error = new HttpError(`HTTP ${response.status}: ${response.statusText}`, {
         status: response.status,
         url: response.url,
-      };
-
-      if (monitor?.requestId !== undefined) {
-        errorOptions.requestId = monitor.requestId;
-      }
-
-      const error = new HttpError(`HTTP ${response.status}: ${response.statusText}`, errorOptions);
+        requestId: monitor.requestId,
+      });
 
       // 触发事件
       if (response.status === 401) {
@@ -129,135 +168,79 @@ export class HttpClient {
       throw error;
     }
 
-    // 解析 JSON
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    const apiResponse: ApiResponse<T> = await response.json();
-
-    // 检查业务状态码
-    const isSuccess = config?.isSuccess ?? ((res: ApiResponse) => res.code === 0);
-    if (!isSuccess(apiResponse)) {
-      const errorOptions: {
-        code: number;
-        url: string;
-        requestId?: string;
-      } = {
-        code: apiResponse.code,
-        url: response.url,
-      };
-
-      if (monitor?.requestId !== undefined) {
-        errorOptions.requestId = monitor.requestId;
-      }
-
-      const error = new HttpError(apiResponse.message || '请求失败', errorOptions);
-
-      if (!config?.skipErrorNotify) {
-        httpEvents.emit('error', error);
-      }
-
-      throw error;
+    // 解析 JSON：响应体来自外部，按 unknown 处理
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch (error) {
+      throw this.createInvalidResponseError('响应不是有效的 JSON', response, monitor, error);
     }
 
-    // 返回完整响应或仅返回 data
-    if (config?.fullResponse) {
-      return apiResponse;
+    if (!isApiResponse<T>(body)) {
+      throw this.createInvalidResponseError('响应结构不符合约定', response, monitor);
     }
 
-    return apiResponse.data;
+    // 检查业务状态码并返回数据
+    return resolveApiResponse<T>(body, {
+      config,
+      url: response.url,
+      requestId: monitor.requestId,
+    });
   }
 
   /**
-   * 通用请求方法
+   * 发送请求：超时控制 + 熔断
    */
-  public async request<T = unknown>(config: RequestConfig): Promise<T | ApiResponse<T>> {
-    const url = this.buildURL(config.url || '');
-    const headers = this.buildHeaders(config);
-    const method = config.method || 'GET';
+  private async send<T>(
+    url: string,
+    fetchOptions: RequestInit,
+    headers: Record<string, string>,
+    config: RequestConfig,
+    monitor: RequestMonitor,
+    controller: AbortController,
+  ): Promise<T | ApiResponse<T>> {
+    // 熔断器按接口维度统计，不区分查询参数
+    const queryIndex = url.indexOf('?');
+    const breakerKey = `${fetchOptions.method ?? 'GET'} ${queryIndex === -1 ? url : url.slice(0, queryIndex)}`;
+    const breaker = circuitBreakerManager.getBreaker(breakerKey, { isFailure: isCircuitFailure });
 
-    // 创建监控对象
-    const monitor = createRequestMonitor(url, method);
-
-    // 添加 Request ID 到请求头
-    headers['X-Request-ID'] = monitor.requestId;
-
-    // 请求去重
-    let deduplicationKey: string | undefined;
-    let controller: AbortController;
-
-    if (config.deduplicate !== false) {
-      // 包含认证信息到去重 key 中
-      const authSuffix = config.skipAuth ? ':noauth' : ':auth';
-      deduplicationKey = generateRequestKey(url, method, config.data) + authSuffix;
-      controller = deduplicationManager.checkAndCancel(deduplicationKey);
-    } else {
-      controller = new AbortController();
-    }
-
-    // 超时标记（用于降级分支区分超时和取消）
-    let isTimedOut = false;
-
-    // 合并用户提供的 signal
-    let finalSignal: AbortSignal = controller.signal;
-    if (config.signal) {
-      // 创建组合 signal：任一 abort 都会触发
-      const signals = [controller.signal, config.signal];
-      if (typeof AbortSignal !== 'undefined' && 'any' in AbortSignal) {
-        // 使用现代浏览器的 AbortSignal.any()
-        finalSignal = (
-          AbortSignal as unknown as { any: (signals: AbortSignal[]) => AbortSignal }
-        ).any(signals);
-      } else {
-        // 降级：手动合并 signal
-        // 旧浏览器不支持 signal.reason，只能检测 abort 状态
-        const mergedController = new AbortController();
-        const userSignal = config.signal; // 类型收窄
-
-        controller.signal.addEventListener('abort', () => {
-          if (!mergedController.signal.aborted) {
-            mergedController.abort();
-          }
-        });
-        userSignal.addEventListener('abort', () => {
-          if (!mergedController.signal.aborted) {
-            mergedController.abort();
-          }
-        });
-
-        finalSignal = mergedController.signal;
+    try {
+      return await breaker.execute(() =>
+        this.fetchWithTimeout<T>(url, fetchOptions, headers, config, monitor, controller),
+      );
+    } catch (error) {
+      if (error instanceof CircuitOpenError) {
+        // 熔断期间快速失败，不发送请求
+        logWarning('熔断器打开，跳过请求', { url, breakerKey });
+        const circuitError = new HttpError('服务暂时不可用，请稍后重试', { url });
+        httpEvents.emit('error', circuitError);
+        throw circuitError;
       }
+      throw error;
     }
+  }
 
+  /**
+   * 带超时的单次请求
+   * 超时从请求真正发出时开始计算，排队等待的时间不计入
+   */
+  private async fetchWithTimeout<T>(
+    url: string,
+    fetchOptions: RequestInit,
+    headers: Record<string, string>,
+    config: RequestConfig,
+    monitor: RequestMonitor,
+    controller: AbortController,
+  ): Promise<T | ApiResponse<T>> {
+    let isTimedOut = false;
     const timeoutId = setTimeout(() => {
       isTimedOut = true;
       controller.abort(new TimeoutError());
     }, this.timeout);
 
     try {
-      const fetchOptions: RequestInit = {
-        method,
-        headers,
-        signal: finalSignal,
-      };
-
-      // 添加可选属性
-      if (config.cache !== undefined) {
-        fetchOptions.cache = config.cache;
-      }
-      if (config.credentials !== undefined) {
-        fetchOptions.credentials = config.credentials;
-      }
-
-      // 添加请求体
-      if (config.data) {
-        if (headers['Content-Type'] === 'application/json') {
-          fetchOptions.body = JSON.stringify(config.data);
-        } else {
-          fetchOptions.body = config.data as BodyInit;
-        }
-      }
-
       // 记录请求日志
-      logRequest(monitor, headers);
+      logRequest(monitor, headers, config.data);
 
       const response = await fetch(url, fetchOptions);
 
@@ -268,6 +251,80 @@ export class HttpClient {
 
       return result;
     } catch (error) {
+      // 统一转换为请求错误并触发事件
+      throw toRequestError(error, { url, isTimedOut });
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  /**
+   * 通用请求方法
+   *
+   * 配置 fullResponse: true 时返回完整响应，否则只返回 data
+   */
+  public request<T = unknown>(
+    config: RequestConfig & { fullResponse: true },
+  ): Promise<ApiResponse<T>>;
+  public request<T = unknown>(config: RequestConfig): Promise<T>;
+  public async request<T = unknown>(config: RequestConfig): Promise<T | ApiResponse<T>> {
+    const method = config.method ?? 'GET';
+    const url = this.buildURL(config.url ?? '');
+    const headers = this.buildHeaders(config);
+
+    // 创建监控对象
+    const monitor = createRequestMonitor(url, method);
+
+    // 添加 Request ID 到请求头
+    headers['X-Request-ID'] = monitor.requestId;
+
+    const fetchOptions: RequestInit = {
+      method,
+      headers,
+    };
+
+    // 添加可选属性
+    if (config.cache !== undefined) {
+      fetchOptions.cache = config.cache;
+    }
+    if (config.credentials !== undefined) {
+      fetchOptions.credentials = config.credentials;
+    }
+
+    // 添加请求体
+    if (config.data) {
+      if (headers['Content-Type'] === 'application/json') {
+        fetchOptions.body = JSON.stringify(config.data);
+      } else {
+        fetchOptions.body = config.data as BodyInit;
+      }
+    }
+
+    // 请求去重：key 包含认证上下文，避免不同认证状态的请求互相取消
+    let deduplicationKey: string | undefined;
+    let controller: AbortController;
+
+    if (config.deduplicate !== false) {
+      const authSuffix = config.skipAuth ? ':noauth' : ':auth';
+      deduplicationKey = generateRequestKey(url, method, config.data) + authSuffix;
+      controller = deduplicationManager.checkAndCancel(deduplicationKey);
+    } else {
+      controller = new AbortController();
+    }
+
+    // 合并用户提供的 signal：任一 abort 都会取消请求
+    const finalSignal = config.signal
+      ? AbortSignal.any([controller.signal, config.signal])
+      : controller.signal;
+    fetchOptions.signal = finalSignal;
+
+    try {
+      // 进入队列（并发限流）并发送
+      return await requestQueue.enqueue(
+        () => this.send<T>(url, fetchOptions, headers, config, monitor, controller),
+        config.queuePriority ?? 0,
+      );
+    } catch (error) {
       // 记录错误日志
       if (error instanceof Error) {
         logError(monitor, error);
@@ -276,42 +333,9 @@ export class HttpClient {
       // 更新监控状态为失败（已完成的请求不会被覆盖）
       finishRequestMonitor(monitor, 0, false);
 
-      // 处理超时错误（使用标记变量确保旧浏览器也能正确识别）
-      if (
-        isTimedOut ||
-        error instanceof TimeoutError ||
-        (error instanceof Error && isTimeoutError(error))
-      ) {
-        const timeoutError = new HttpError('请求超时', { url, cause: error as Error });
-        httpEvents.emit('timeout', timeoutError);
-        httpEvents.emit('error', timeoutError);
-        throw timeoutError;
-      }
-
-      // 处理取消错误
-      if (error instanceof Error && error.name === 'AbortError') {
-        httpEvents.emit('cancel', undefined);
-        throw error;
-      }
-
-      // 网络错误（检查是否为 fetch 相关的 TypeError）
-      if (
-        error instanceof TypeError &&
-        (error.message.includes('fetch') || error.message.includes('network'))
-      ) {
-        const networkError = new HttpError('网络连接失败', {
-          url,
-          cause: error as Error,
-        });
-        httpEvents.emit('network', networkError);
-        httpEvents.emit('error', networkError);
-        throw networkError;
-      }
-
       throw error;
     } finally {
       // 统一清理资源
-      clearTimeout(timeoutId);
       if (deduplicationKey) {
         deduplicationManager.finish(deduplicationKey, controller);
       }
@@ -321,74 +345,79 @@ export class HttpClient {
   /**
    * GET 请求
    */
-  public async get<T = unknown>(url: string, config?: RequestConfig): Promise<T | ApiResponse<T>> {
-    return this.request<T>({
-      ...config,
-      method: 'GET',
-      url,
-    });
+  public get<T = unknown>(
+    url: string,
+    config: RequestOptions & { fullResponse: true },
+  ): Promise<ApiResponse<T>>;
+  public get<T = unknown>(url: string, config?: RequestOptions): Promise<T>;
+  public async get<T = unknown>(url: string, config?: RequestOptions): Promise<T | ApiResponse<T>> {
+    return this.request<T>({ ...config, method: 'GET', url });
   }
 
   /**
    * POST 请求
    */
+  public post<T = unknown>(
+    url: string,
+    data: unknown,
+    config: RequestOptions & { fullResponse: true },
+  ): Promise<ApiResponse<T>>;
+  public post<T = unknown>(url: string, data?: unknown, config?: RequestOptions): Promise<T>;
   public async post<T = unknown>(
     url: string,
     data?: unknown,
-    config?: RequestConfig,
+    config?: RequestOptions,
   ): Promise<T | ApiResponse<T>> {
-    return this.request<T>({
-      ...config,
-      method: 'POST',
-      url,
-      data,
-    });
+    return this.request<T>({ ...config, method: 'POST', url, data });
   }
 
   /**
    * PUT 请求
    */
+  public put<T = unknown>(
+    url: string,
+    data: unknown,
+    config: RequestOptions & { fullResponse: true },
+  ): Promise<ApiResponse<T>>;
+  public put<T = unknown>(url: string, data?: unknown, config?: RequestOptions): Promise<T>;
   public async put<T = unknown>(
     url: string,
     data?: unknown,
-    config?: RequestConfig,
+    config?: RequestOptions,
   ): Promise<T | ApiResponse<T>> {
-    return this.request<T>({
-      ...config,
-      method: 'PUT',
-      url,
-      data,
-    });
+    return this.request<T>({ ...config, method: 'PUT', url, data });
   }
 
   /**
    * PATCH 请求
    */
+  public patch<T = unknown>(
+    url: string,
+    data: unknown,
+    config: RequestOptions & { fullResponse: true },
+  ): Promise<ApiResponse<T>>;
+  public patch<T = unknown>(url: string, data?: unknown, config?: RequestOptions): Promise<T>;
   public async patch<T = unknown>(
     url: string,
     data?: unknown,
-    config?: RequestConfig,
+    config?: RequestOptions,
   ): Promise<T | ApiResponse<T>> {
-    return this.request<T>({
-      ...config,
-      method: 'PATCH',
-      url,
-      data,
-    });
+    return this.request<T>({ ...config, method: 'PATCH', url, data });
   }
 
   /**
    * DELETE 请求
    */
+  public delete<T = unknown>(
+    url: string,
+    config: RequestOptions & { fullResponse: true },
+  ): Promise<ApiResponse<T>>;
+  public delete<T = unknown>(url: string, config?: RequestOptions): Promise<T>;
   public async delete<T = unknown>(
     url: string,
-    config?: RequestConfig,
+    config?: RequestOptions,
   ): Promise<T | ApiResponse<T>> {
-    return this.request<T>({
-      ...config,
-      method: 'DELETE',
-      url,
-    });
+    return this.request<T>({ ...config, method: 'DELETE', url });
   }
 
   /**
@@ -407,14 +436,80 @@ const httpClient = HttpClient.getInstance();
 /**
  * 导出便捷方法
  */
-export const request = <T = unknown>(config: RequestConfig) => httpClient.request<T>(config);
-export const get = <T = unknown>(url: string, config?: RequestConfig) =>
-  httpClient.get<T>(url, config);
-export const post = <T = unknown>(url: string, data?: unknown, config?: RequestConfig) =>
-  httpClient.post<T>(url, data, config);
-export const put = <T = unknown>(url: string, data?: unknown, config?: RequestConfig) =>
-  httpClient.put<T>(url, data, config);
-export const patch = <T = unknown>(url: string, data?: unknown, config?: RequestConfig) =>
-  httpClient.patch<T>(url, data, config);
-export const del = <T = unknown>(url: string, config?: RequestConfig) =>
-  httpClient.delete<T>(url, config);
+export function request<T = unknown>(
+  config: RequestConfig & { fullResponse: true },
+): Promise<ApiResponse<T>>;
+export function request<T = unknown>(config: RequestConfig): Promise<T>;
+export function request<T = unknown>(config: RequestConfig): Promise<T | ApiResponse<T>> {
+  return httpClient.request<T>(config);
+}
+
+export function get<T = unknown>(
+  url: string,
+  config: RequestOptions & { fullResponse: true },
+): Promise<ApiResponse<T>>;
+export function get<T = unknown>(url: string, config?: RequestOptions): Promise<T>;
+export function get<T = unknown>(
+  url: string,
+  config?: RequestOptions,
+): Promise<T | ApiResponse<T>> {
+  return httpClient.get<T>(url, config);
+}
+
+export function post<T = unknown>(
+  url: string,
+  data: unknown,
+  config: RequestOptions & { fullResponse: true },
+): Promise<ApiResponse<T>>;
+export function post<T = unknown>(url: string, data?: unknown, config?: RequestOptions): Promise<T>;
+export function post<T = unknown>(
+  url: string,
+  data?: unknown,
+  config?: RequestOptions,
+): Promise<T | ApiResponse<T>> {
+  return httpClient.post<T>(url, data, config);
+}
+
+export function put<T = unknown>(
+  url: string,
+  data: unknown,
+  config: RequestOptions & { fullResponse: true },
+): Promise<ApiResponse<T>>;
+export function put<T = unknown>(url: string, data?: unknown, config?: RequestOptions): Promise<T>;
+export function put<T = unknown>(
+  url: string,
+  data?: unknown,
+  config?: RequestOptions,
+): Promise<T | ApiResponse<T>> {
+  return httpClient.put<T>(url, data, config);
+}
+
+export function patch<T = unknown>(
+  url: string,
+  data: unknown,
+  config: RequestOptions & { fullResponse: true },
+): Promise<ApiResponse<T>>;
+export function patch<T = unknown>(
+  url: string,
+  data?: unknown,
+  config?: RequestOptions,
+): Promise<T>;
+export function patch<T = unknown>(
+  url: string,
+  data?: unknown,
+  config?: RequestOptions,
+): Promise<T | ApiResponse<T>> {
+  return httpClient.patch<T>(url, data, config);
+}
+
+export function del<T = unknown>(
+  url: string,
+  config: RequestOptions & { fullResponse: true },
+): Promise<ApiResponse<T>>;
+export function del<T = unknown>(url: string, config?: RequestOptions): Promise<T>;
+export function del<T = unknown>(
+  url: string,
+  config?: RequestOptions,
+): Promise<T | ApiResponse<T>> {
+  return httpClient.delete<T>(url, config);
+}

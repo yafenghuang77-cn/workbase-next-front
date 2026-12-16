@@ -20,10 +20,22 @@ interface CircuitBreakerConfig {
   failureThreshold: number;
   /** 成功阈值（半开状态下） */
   successThreshold: number;
-  /** 超时时间（毫秒） */
-  timeout: number;
   /** 熔断持续时间（毫秒） */
   resetTimeout: number;
+  /** 判断错误是否计入失败，默认全部计入 */
+  isFailure?: (error: unknown) => boolean;
+}
+
+/**
+ * 熔断器打开时抛出的错误
+ * 调用方可以据此区分"熔断快速失败"和"请求本身失败"
+ */
+export class CircuitOpenError extends Error {
+  constructor() {
+    super('Circuit breaker is OPEN');
+    this.name = 'CircuitOpenError';
+    Object.setPrototypeOf(this, CircuitOpenError.prototype);
+  }
 }
 
 /**
@@ -32,7 +44,6 @@ interface CircuitBreakerConfig {
 const DEFAULT_CONFIG: CircuitBreakerConfig = {
   failureThreshold: 5,
   successThreshold: 2,
-  timeout: 30000,
   resetTimeout: 60000,
 };
 
@@ -44,6 +55,7 @@ class CircuitBreaker {
   private failureCount: number;
   private successCount: number;
   private nextAttemptTime: number;
+  private probeInFlight: boolean;
   private config: CircuitBreakerConfig;
 
   constructor(config?: Partial<CircuitBreakerConfig>) {
@@ -51,6 +63,7 @@ class CircuitBreaker {
     this.failureCount = 0;
     this.successCount = 0;
     this.nextAttemptTime = 0;
+    this.probeInFlight = false;
     this.config = { ...DEFAULT_CONFIG, ...config };
   }
 
@@ -60,11 +73,19 @@ class CircuitBreaker {
   public async execute<T>(fn: () => Promise<T>): Promise<T> {
     if (this.state === CircuitState.OPEN) {
       if (Date.now() < this.nextAttemptTime) {
-        throw new Error('Circuit breaker is OPEN');
+        throw new CircuitOpenError();
       }
-      // 尝试恢复
+      // 熔断时间已过，进入半开状态
       this.state = CircuitState.HALF_OPEN;
       this.successCount = 0;
+    }
+
+    // 半开状态只放行一个探测请求，其余请求继续快速失败
+    if (this.state === CircuitState.HALF_OPEN) {
+      if (this.probeInFlight) {
+        throw new CircuitOpenError();
+      }
+      this.probeInFlight = true;
     }
 
     try {
@@ -72,8 +93,12 @@ class CircuitBreaker {
       this.onSuccess();
       return result;
     } catch (error) {
-      this.onFailure();
+      if (this.config.isFailure?.(error) ?? true) {
+        this.onFailure();
+      }
       throw error;
+    } finally {
+      this.probeInFlight = false;
     }
   }
 
@@ -96,13 +121,26 @@ class CircuitBreaker {
    * 请求失败
    */
   private onFailure(): void {
-    this.failureCount++;
     this.successCount = 0;
 
-    if (this.failureCount >= this.config.failureThreshold) {
-      this.state = CircuitState.OPEN;
-      this.nextAttemptTime = Date.now() + this.config.resetTimeout;
+    // 半开状态下探测失败，立即重新熔断
+    if (this.state === CircuitState.HALF_OPEN) {
+      this.open();
+      return;
     }
+
+    this.failureCount++;
+    if (this.failureCount >= this.config.failureThreshold) {
+      this.open();
+    }
+  }
+
+  /**
+   * 进入熔断状态
+   */
+  private open(): void {
+    this.state = CircuitState.OPEN;
+    this.nextAttemptTime = Date.now() + this.config.resetTimeout;
   }
 
   /**
@@ -135,6 +173,7 @@ class CircuitBreaker {
     this.failureCount = 0;
     this.successCount = 0;
     this.nextAttemptTime = 0;
+    this.probeInFlight = false;
   }
 }
 

@@ -6,11 +6,23 @@
 /**
  * 队列任务
  */
-interface QueueTask<T> {
-  execute: () => Promise<T>;
-  resolve: (value: T) => void;
+interface QueueTask {
+  execute: () => Promise<unknown>;
+  resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
   priority: number;
+}
+
+/**
+ * 队列被清空时，等待中的任务以该错误拒绝
+ * 调用方可以据此区分"被清空"和"请求本身失败"
+ */
+export class QueueClearedError extends Error {
+  constructor() {
+    super('Queue cleared');
+    this.name = 'QueueClearedError';
+    Object.setPrototypeOf(this, QueueClearedError.prototype);
+  }
 }
 
 /**
@@ -18,7 +30,7 @@ interface QueueTask<T> {
  */
 class RequestQueue {
   private static instance: RequestQueue | undefined;
-  private queue: Array<QueueTask<unknown>>;
+  private queue: QueueTask[];
   private running: number;
   private maxConcurrent: number;
 
@@ -38,49 +50,33 @@ class RequestQueue {
    */
   public setMaxConcurrent(max: number): void {
     this.maxConcurrent = max;
-    this.processQueue().catch((error) => {
-      console.error('Failed to process queue:', error);
-    });
+    this.processQueue();
   }
 
   /**
    * 添加任务到队列并返回 Promise
+   * 有空闲并发额度时同步派发，调用返回时任务已经开始执行
    */
   public enqueue<T>(task: () => Promise<T>, priority: number = 0): Promise<T> {
-    const queueTask = new Promise<T>((resolve, reject) => {
+    return new Promise<T>((resolve, reject) => {
       this.queue.push({
-        execute: task as () => Promise<unknown>,
+        execute: task,
         resolve: resolve as (value: unknown) => void,
         reject,
         priority,
       });
 
-      // 按优先级排序（优先级高的在前）
+      // 按优先级排序（优先级高的在前），排序必须稳定以保持同级任务的先后顺序
       this.queue.sort((a, b) => b.priority - a.priority);
-    });
-
-    // 立即触发处理（同步）
-    this.scheduleProcess();
-
-    return queueTask;
-  }
-
-  /**
-   * 安排队列处理
-   */
-  private scheduleProcess(): void {
-    // 使用 queueMicrotask 安排处理
-    queueMicrotask(() => {
-      this.processQueue().catch((error) => {
-        console.error('Queue processing error:', error);
-      });
+      this.processQueue();
     });
   }
 
   /**
    * 处理队列
+   * 同步启动任务直到并发额度用完；任务完成后在回调中继续处理
    */
-  private async processQueue(): Promise<void> {
+  private processQueue(): void {
     while (this.running < this.maxConcurrent && this.queue.length > 0) {
       const task = this.queue.shift();
       if (!task) {
@@ -89,20 +85,31 @@ class RequestQueue {
 
       this.running++;
 
-      task
-        .execute()
-        .then((result) => {
+      let execution: Promise<unknown>;
+      try {
+        execution = task.execute();
+      } catch (error) {
+        // 任务同步抛错时也要归还并发额度
+        this.running--;
+        task.reject(error);
+        continue;
+      }
+
+      const finish = () => {
+        this.running--;
+        this.processQueue();
+      };
+
+      execution.then(
+        (result) => {
           task.resolve(result);
-        })
-        .catch((error) => {
+          finish();
+        },
+        (error: unknown) => {
           task.reject(error);
-        })
-        .finally(() => {
-          this.running--;
-          this.processQueue().catch(() => {
-            // Ignore errors in queue processing
-          });
-        });
+          finish();
+        },
+      );
     }
   }
 
@@ -123,21 +130,21 @@ class RequestQueue {
 
   /**
    * 清空队列
+   * 等待中的任务以错误拒绝，已在执行的任务不受影响
    */
   public clear(): void {
-    this.queue.forEach((task) => {
-      task.reject(new Error('Queue cleared'));
-    });
+    const pending = this.queue;
     this.queue = [];
+    pending.forEach((task) => {
+      task.reject(new QueueClearedError());
+    });
   }
 
   /**
    * 重置单例（仅用于测试）
    */
   public static resetInstance(): void {
-    if (RequestQueue.instance) {
-      RequestQueue.instance.clear();
-    }
+    RequestQueue.instance?.clear();
     RequestQueue.instance = undefined;
   }
 }

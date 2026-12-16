@@ -3,6 +3,7 @@
  */
 
 // 客户端
+export type { RequestOptions } from './client';
 export { del, get, HttpClient, patch, post, put, request } from './client';
 
 // Token 管理
@@ -21,16 +22,17 @@ export {
 } from './headers';
 
 // 响应处理
-export { defaultIsSuccess, handleResponse, isResponseSuccess } from './response';
+export { defaultIsSuccess, isApiResponse, resolveApiResponse } from './response';
 
 // 错误处理
+export type { RequestErrorContext } from './error';
 export {
   createHttpError,
   formatErrorMessage,
-  handleError,
   isCancelError,
   isNetworkError,
   isTimeoutError,
+  toRequestError,
 } from './error';
 
 // 请求监控
@@ -56,7 +58,6 @@ export {
 export { deduplicationManager, generateRequestKey } from './deduplication';
 
 // Mock 数据
-export { clearAllMocks, clearMock, mockManager, mockRequest } from './mock';
 
 // CSRF 防护
 export { addCsrfToken, getCsrfTokenFromCookie, needsCsrfToken } from './csrf';
@@ -65,7 +66,7 @@ export { addCsrfToken, getCsrfTokenFromCookie, needsCsrfToken } from './csrf';
 export { maskHeaders, maskRequestBody, maskSensitiveData } from './security';
 
 // 请求队列与限流
-export { requestQueue } from './queue';
+export { QueueClearedError, requestQueue } from './queue';
 
 // 熔断器
-export { circuitBreakerManager, CircuitState } from './circuit-breaker';
+export { circuitBreakerManager, CircuitOpenError, CircuitState } from './circuit-breaker';
