@@ -262,12 +262,6 @@ export class HttpClient {
       logRequest(monitor, headers);
 
       const response = await fetch(url, fetchOptions);
-      clearTimeout(timeoutId);
-
-      // 完成去重
-      if (deduplicationKey) {
-        deduplicationManager.finish(deduplicationKey);
-      }
 
       const result = await this.handleResponse<T>(response, config, monitor);
 
@@ -276,13 +270,6 @@ export class HttpClient {
 
       return result;
     } catch (error) {
-      clearTimeout(timeoutId);
-
-      // 完成去重
-      if (deduplicationKey) {
-        deduplicationManager.finish(deduplicationKey);
-      }
-
       // 记录错误日志
       if (error instanceof Error) {
         logError(monitor, error);
@@ -321,6 +308,12 @@ export class HttpClient {
       }
 
       throw error;
+    } finally {
+      // 统一清理资源
+      clearTimeout(timeoutId);
+      if (deduplicationKey) {
+        deduplicationManager.finish(deduplicationKey);
+      }
     }
   }
 
