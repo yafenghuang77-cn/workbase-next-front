@@ -10,6 +10,8 @@ import { useState } from 'react';
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 
+import { httpEvents } from '@/utils/http/events';
+
 /**
  * Query Provider Props
  */
@@ -60,14 +62,18 @@ export function QueryProvider({ children }: QueryProviderProps) {
         },
         queryCache: new QueryCache({
           onError: (error) => {
-            // 全局错误处理
-            console.error('Query error:', error);
+            // 触发全局错误事件
+            if (error instanceof Error) {
+              httpEvents.emit('error', error);
+            }
           },
         }),
         mutationCache: new MutationCache({
           onError: (error) => {
-            // 全局变更错误处理
-            console.error('Mutation error:', error);
+            // 触发全局错误事件
+            if (error instanceof Error) {
+              httpEvents.emit('error', error);
+            }
           },
         }),
       }),

@@ -275,6 +275,11 @@ export class HttpClient {
         logError(monitor, error);
       }
 
+      // 更新监控状态为失败
+      if (monitor) {
+        finishRequestMonitor(monitor, 0, false);
+      }
+
       // 处理超时错误（使用标记变量确保旧浏览器也能正确识别）
       if (
         isTimedOut ||
