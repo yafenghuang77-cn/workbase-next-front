@@ -11,6 +11,7 @@ import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@ta
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 
 import { HttpError } from '@/models/http';
+import { isCancelError } from '@/utils/http/error';
 import { httpEvents } from '@/utils/http/events';
 
 /**
@@ -35,13 +36,24 @@ export function QueryProvider({ children }: QueryProviderProps) {
             staleTime: 5 * 60 * 1000,
             // 缓存时间（10 分钟）
             gcTime: 10 * 60 * 1000,
-            // 智能重试：4xx 不重试，5xx 和网络错误重试
+            // 智能重试：只重试网络错误、超时、5xx
             retry: (failureCount, error) => {
-              // 客户端错误不重试
-              if (error instanceof HttpError && error.status) {
-                if (error.status >= 400 && error.status < 500) {
+              if (error instanceof HttpError) {
+                // 业务错误、解析错误、4xx、熔断拒绝不重试
+                if (
+                  error.kind === 'business' ||
+                  error.kind === 'parse' ||
+                  error.kind === 'circuit'
+                ) {
                   return false;
                 }
+                if (error.status !== undefined && error.status >= 400 && error.status < 500) {
+                  return false;
+                }
+              }
+              // 取消的请求不重试
+              if (error instanceof Error && isCancelError(error)) {
+                return false;
               }
               // 最多重试 2 次
               return failureCount < 2;
@@ -62,20 +74,20 @@ export function QueryProvider({ children }: QueryProviderProps) {
         },
         queryCache: new QueryCache({
           onError: (error) => {
-            // HTTP 错误已经在 client 中触发过 error 事件，避免重复
-            // 这里只处理非 HTTP 错误（如本地验证失败等）
-            if (!(error instanceof HttpError)) {
-              httpEvents.emit('error', error);
+            // 错误通知的统一出口：重试耗尽后只触发一次
+            // 标记了 skipErrorNotify 的请求不提示
+            if (error instanceof HttpError && error.skipErrorNotify === true) {
+              return;
             }
+            httpEvents.emit('error', error);
           },
         }),
         mutationCache: new MutationCache({
           onError: (error) => {
-            // 变更请求的错误同样已经由 client 触发过 error 事件
-            // 这里只处理绕过 client 的非 HTTP 错误（如本地校验失败）
-            if (!(error instanceof HttpError)) {
-              httpEvents.emit('error', error);
+            if (error instanceof HttpError && error.skipErrorNotify === true) {
+              return;
             }
+            httpEvents.emit('error', error);
           },
         }),
       }),

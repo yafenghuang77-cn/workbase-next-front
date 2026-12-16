@@ -22,7 +22,8 @@ vi.mock('pino', () => ({
   default: pinoMocks.factory,
 }));
 
-import { logError, logRequest, logResponse } from '@/utils/http/logger';
+import { HttpError } from '@/models/http';
+import { emitHttpLog } from '@/utils/http/logger';
 
 const monitor: RequestMonitor = {
   requestId: 'request-id-1',
@@ -41,64 +42,53 @@ afterEach(() => {
 test('请求日志中的请求头已脱敏', () => {
   vi.stubEnv('NODE_ENV', 'development');
 
-  logRequest(monitor, {
-    Authorization: 'Bearer secret-token-value',
-    Cookie: 'session=secret-session',
-    'X-Request-ID': 'request-id-1',
+  emitHttpLog(monitor, {
+    requestHeaders: {
+      Authorization: 'Bearer secret-token-value',
+      Cookie: 'session=secret-session',
+      'X-Request-ID': 'request-id-1',
+    },
   });
 
   const record = pinoMocks.records[0];
   expect(record?.level).toBe('info');
-  expect(record?.payload['headers']).toEqual({
-    Authorization: '********',
-    Cookie: '********',
-    'X-Request-ID': 'request-id-1',
+  expect(record?.payload['request']).toMatchObject({
+    headers: {
+      Authorization: '********',
+      Cookie: '********',
+      'X-Request-ID': 'request-id-1',
+    },
   });
   expect(JSON.stringify(record)).not.toContain('secret-token-value');
   expect(JSON.stringify(record)).not.toContain('secret-session');
 });
 
-test('响应日志不记录响应体', () => {
+test('成功日志记录状态码、耗时和结果', () => {
   vi.stubEnv('NODE_ENV', 'development');
 
-  logResponse(monitor, 200);
+  emitHttpLog(monitor, {
+    requestHeaders: {},
+    responseStatus: 200,
+  });
 
   const record = pinoMocks.records[0];
-  expect(record?.payload).toMatchObject({ status: 200, duration: 120, success: true });
-  expect(record?.payload).not.toHaveProperty('data');
+  expect(record?.payload).toMatchObject({ status: 200, duration: 120, outcome: 'success' });
+  expect(record?.payload).not.toHaveProperty('response');
 });
 
-test('错误日志在开发环境记录完整堆栈', () => {
-  vi.stubEnv('NODE_ENV', 'development');
-  const error = new Error('boom');
-  error.stack = 'Error: boom\n    at secretInternalFunction (/app/src/private.ts:1:1)';
-
-  logError(monitor, error);
-
-  const record = pinoMocks.records[0];
-  expect(record?.level).toBe('error');
-  const errorPayload = record?.payload['error'] as {
-    name: string;
-    message: string;
-    stack?: string;
-  };
-  expect(errorPayload).toMatchObject({ name: 'Error', message: 'boom' });
-  expect(errorPayload.stack).toContain('secretInternalFunction');
-});
-
-test('错误日志在生产环境只记录前3行堆栈', () => {
+test('错误日志不再记录堆栈', () => {
   vi.stubEnv('NODE_ENV', 'production');
-  const error = new Error('boom');
+  const error = new HttpError('boom', { kind: 'http', status: 500 });
   error.stack = 'Error: boom\n    at line1\n    at line2\n    at line3\n    at line4\n    at line5';
 
-  logError(monitor, error);
+  emitHttpLog(monitor, {
+    requestHeaders: {},
+    error,
+  });
 
   const record = pinoMocks.records[0];
   expect(record?.level).toBe('error');
-  const errorPayload = record?.payload['error'] as { stack?: string };
-  const stack = errorPayload.stack ?? '';
-  expect(stack.split('\n')).toHaveLength(3);
-  expect(stack).toContain('line1');
-  expect(stack).toContain('line2');
-  expect(stack).not.toContain('line4');
+  expect(record?.payload['error']).toMatchObject({ name: 'HttpError', kind: 'http' });
+  expect(record?.payload['error']).not.toHaveProperty('stack');
+  expect(JSON.stringify(record)).not.toContain('line1');
 });

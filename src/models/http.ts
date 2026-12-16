@@ -24,27 +24,33 @@ export type ResponseOf<T, C> = C extends { fullResponse: true } ? ApiResponse<T>
 /**
  * 请求配置扩展
  */
-export interface RequestConfig extends RequestInit {
+export interface RequestConfig extends Omit<RequestInit, 'method' | 'headers' | 'body' | 'signal'> {
   /** 请求 URL */
   url?: string;
   /** 请求方法 */
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   /** 请求数据 */
   data?: unknown;
+  /** URL 查询参数 */
+  params?: Record<string, string | number | boolean>;
   /** 请求头 */
   headers?: Record<string, string>;
+  /** 响应类型，默认 json */
+  responseType?: 'json' | 'text' | 'blob' | 'arrayBuffer' | 'none';
   /** 是否返回完整响应（包含 code、message），默认只返回 data */
   fullResponse?: boolean;
   /** 跳过全局错误提示 */
   skipErrorNotify?: boolean;
   /** 跳过自动添加 Token */
   skipAuth?: boolean;
-  /** 是否启用请求去重 */
-  deduplicate?: boolean;
   /** 队列优先级，数值大的先执行，默认 0 */
   queuePriority?: number;
-  /** Mock 延迟时间（毫秒） */
-  mockDelay?: number;
+  /** 是否启用队列限流，默认 true */
+  queue?: boolean;
+  /** 是否启用熔断器，默认 true */
+  circuitBreaker?: boolean;
+  /** AbortSignal，用于取消请求 */
+  signal?: AbortSignal;
   /** 自定义成功判断函数 */
   isSuccess?: (response: ApiResponse) => boolean;
 }
@@ -52,7 +58,20 @@ export interface RequestConfig extends RequestInit {
 /**
  * HTTP 错误类型
  */
+export type HttpErrorKind =
+  | 'network' // 网络错误
+  | 'timeout' // 超时
+  | 'business' // 业务错误（code !== 0）
+  | 'parse' // 解析错误
+  | 'circuit' // 熔断拒绝
+  | 'http'; // HTTP 状态错误（4xx、5xx）
+
+/**
+ * HTTP 错误类型
+ */
 export class HttpError extends Error {
+  /** 错误类型 */
+  kind: HttpErrorKind;
   /** 业务错误码 */
   code?: number;
   /** HTTP 状态码 */
@@ -65,32 +84,36 @@ export class HttpError extends Error {
   requestId?: string;
   /** 错误发生时间戳 */
   timestamp: number;
+  /** 是否跳过全局错误提示 */
+  skipErrorNotify?: boolean;
   /** 原始错误 */
   override cause?: Error;
 
   constructor(
     message: string,
-    options?: {
+    options: {
+      kind: HttpErrorKind;
       code?: number;
       status?: number;
       url?: string;
       method?: string;
       requestId?: string;
+      skipErrorNotify?: boolean;
       cause?: Error;
     },
   ) {
     super(message);
     this.name = 'HttpError';
+    this.kind = options.kind;
     this.timestamp = Date.now();
 
-    if (options) {
-      if (options.code !== undefined) this.code = options.code;
-      if (options.status !== undefined) this.status = options.status;
-      if (options.url !== undefined) this.url = options.url;
-      if (options.method !== undefined) this.method = options.method;
-      if (options.requestId !== undefined) this.requestId = options.requestId;
-      if (options.cause !== undefined) this.cause = options.cause;
-    }
+    if (options.code !== undefined) this.code = options.code;
+    if (options.status !== undefined) this.status = options.status;
+    if (options.url !== undefined) this.url = options.url;
+    if (options.method !== undefined) this.method = options.method;
+    if (options.requestId !== undefined) this.requestId = options.requestId;
+    if (options.skipErrorNotify !== undefined) this.skipErrorNotify = options.skipErrorNotify;
+    if (options.cause !== undefined) this.cause = options.cause;
 
     // 保持正确的原型链
     Object.setPrototypeOf(this, HttpError.prototype);
@@ -118,10 +141,7 @@ export class TimeoutError extends Error {
 export type HttpEventType =
   | 'error' // 请求错误
   | 'unauthorized' // 401 未授权
-  | 'forbidden' // 403 禁止访问
-  | 'timeout' // 请求超时
-  | 'network' // 网络错误
-  | 'cancel'; // 请求取消
+  | 'forbidden'; // 403 禁止访问
 
 /**
  * HTTP 事件回调

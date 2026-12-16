@@ -44,20 +44,8 @@ export {
 } from './monitor';
 
 // 日志工具
-export {
-  isDevelopment,
-  logError,
-  logger,
-  logInfo,
-  logRequest,
-  logResponse,
-  logWarning,
-} from './logger';
-
-// 请求去重
-export { deduplicationManager, generateRequestKey } from './deduplication';
-
-// Mock 数据
+export type { HttpLogRecord } from './logger';
+export { emitHttpLog, isDevelopment, logger } from './logger';
 
 // CSRF 防护
 export { addCsrfToken, getCsrfTokenFromCookie, needsCsrfToken } from './csrf';

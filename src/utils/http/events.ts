@@ -152,48 +152,6 @@ class HttpEvents {
   }
 
   /**
-   * 监听请求超时
-   */
-  public onTimeout(callback: EventCallback<HttpError>): void {
-    this.emitter.on('timeout', callback);
-  }
-
-  /**
-   * 移除超时监听器
-   */
-  public offTimeout(callback: EventCallback<HttpError>): void {
-    this.emitter.off('timeout', callback);
-  }
-
-  /**
-   * 监听网络错误
-   */
-  public onNetwork(callback: EventCallback<HttpError>): void {
-    this.emitter.on('network', callback);
-  }
-
-  /**
-   * 移除网络错误监听器
-   */
-  public offNetwork(callback: EventCallback<HttpError>): void {
-    this.emitter.off('network', callback);
-  }
-
-  /**
-   * 监听请求取消
-   */
-  public onCancel(callback: EventCallback<void>): void {
-    this.emitter.on('cancel', callback);
-  }
-
-  /**
-   * 移除取消监听器
-   */
-  public offCancel(callback: EventCallback<void>): void {
-    this.emitter.off('cancel', callback);
-  }
-
-  /**
    * 触发事件（内部使用）
    */
   public emit<T = unknown>(event: HttpEventType, data: T): void {

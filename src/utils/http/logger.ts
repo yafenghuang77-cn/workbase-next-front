@@ -1,11 +1,11 @@
 /**
- * 日志工具
- * 使用 pino 实现高性能结构化日志
+ * HTTP 日志工具
+ * 每个请求一条结构化记录，在正文读完后输出一次
  */
 
 import pino from 'pino';
 
-import type { RequestMonitor } from '@/models/http';
+import type { HttpError, RequestMonitor } from '@/models/http';
 
 import { maskHeaders, maskSensitiveData } from './security';
 
@@ -21,6 +21,44 @@ export function isDevelopment(): boolean {
  */
 function isBrowser(): boolean {
   return typeof window !== 'undefined';
+}
+
+/**
+ * HTTP 日志记录
+ */
+export interface HttpLogRecord {
+  /** 请求 ID */
+  requestId: string;
+  /** 请求方法 */
+  method: string;
+  /** 请求 URL */
+  url: string;
+  /** 开始时间戳（ISO 8601） */
+  startedAt: string;
+  /** 耗时（毫秒） */
+  duration: number;
+  /** 结果：success | business_error | http_error | network_error | timeout | parse_error | circuit_open */
+  outcome: string;
+  /** HTTP 状态码 */
+  status?: number;
+  /** 业务错误码 */
+  code?: number;
+  /** 请求信息 */
+  request: {
+    headers: Record<string, string>;
+    params?: Record<string, string | number | boolean> | undefined;
+    body?: unknown;
+  };
+  /** 响应信息 */
+  response?: {
+    headers?: Record<string, string>;
+    body?: unknown;
+  };
+  /** 错误信息（仅失败时） */
+  error?: {
+    name: string;
+    kind: string;
+  };
 }
 
 /**
@@ -61,101 +99,126 @@ const createLogger = () => {
 const logger = createLogger();
 
 /**
- * 记录请求日志
- * 请求头和请求体先脱敏再输出，避免 Token、Cookie、密码写入日志
+ * 概括请求体或响应体
+ * FormData、Blob、二进制只记字段名、文件名和大小，不记内容
  */
-export function logRequest(
+function summarizeBody(body: unknown): unknown {
+  if (typeof FormData !== 'undefined' && body instanceof FormData) {
+    const fields: Record<string, unknown> = {};
+    body.forEach((value, key) => {
+      fields[key] =
+        typeof File !== 'undefined' && value instanceof File
+          ? { name: value.name, size: value.size, type: value.type }
+          : value;
+    });
+    return fields;
+  }
+
+  if (typeof Blob !== 'undefined' && body instanceof Blob) {
+    return { size: body.size, type: body.type };
+  }
+
+  if (body instanceof ArrayBuffer) {
+    return { size: body.byteLength };
+  }
+
+  if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) {
+    return maskSensitiveData(Object.fromEntries(body.entries()));
+  }
+
+  return maskSensitiveData(body);
+}
+
+/**
+ * 输出 HTTP 日志
+ * 生产与开发都输出；响应体脱敏不保证覆盖所有个人信息，全量记录前需确认合规
+ */
+export function emitHttpLog(
   monitor: RequestMonitor,
-  headers?: Record<string, string>,
-  data?: unknown,
+  options: {
+    requestHeaders: Record<string, string>;
+    requestParams?: Record<string, string | number | boolean> | undefined;
+    requestBody?: unknown;
+    responseStatus?: number;
+    responseHeaders?: Record<string, string>;
+    responseBody?: unknown;
+    error?: HttpError;
+    cancelled?: boolean;
+  },
 ): void {
-  if (!isDevelopment()) {
-    return;
-  }
-
-  logger.info(
-    {
-      requestId: monitor.requestId,
-      method: monitor.method,
-      url: monitor.url,
-      startTime: new Date(monitor.startTime).toISOString(),
-      headers: headers ? maskHeaders(headers) : undefined,
-      body: data === undefined ? undefined : maskSensitiveData(data),
-    },
-    `[Request] ${monitor.method} ${monitor.url}`,
-  );
-}
-
-/**
- * 记录响应日志
- * 不记录响应体：响应数据可能包含个人信息，按字段名脱敏无法覆盖
- */
-export function logResponse(monitor: RequestMonitor, status: number): void {
-  if (!isDevelopment()) {
-    return;
-  }
-
-  const duration = monitor.duration ?? 0;
-  const isSuccess = status >= 200 && status < 300;
-
-  const logFn = isSuccess ? logger.info : logger.error;
-
-  logFn(
-    {
-      requestId: monitor.requestId,
-      method: monitor.method,
-      url: monitor.url,
-      status,
-      duration,
-      success: isSuccess,
-    },
-    `[Response] ${monitor.method} ${monitor.url} ${status} (${duration}ms)`,
-  );
-}
-
-/**
- * 记录错误日志
- * 生产环境记录错误以便排查问题，但只记录错误名称和消息，不记录完整堆栈
- */
-export function logError(monitor: RequestMonitor, error: Error): void {
   const duration = monitor.duration ?? Date.now() - monitor.startTime;
 
-  const logData = {
+  let outcome: string;
+  if (options.cancelled) {
+    outcome = 'cancelled';
+  } else if (options.error) {
+    outcome =
+      options.error.kind === 'business'
+        ? 'business_error'
+        : options.error.kind === 'network'
+          ? 'network_error'
+          : options.error.kind === 'timeout'
+            ? 'timeout'
+            : options.error.kind === 'parse'
+              ? 'parse_error'
+              : options.error.kind === 'circuit'
+                ? 'circuit_open'
+                : 'http_error';
+  } else {
+    outcome = 'success';
+  }
+
+  const record: HttpLogRecord = {
     requestId: monitor.requestId,
     method: monitor.method,
     url: monitor.url,
+    startedAt: new Date(monitor.startTime).toISOString(),
     duration,
-    error: {
-      name: error.name,
-      message: error.message,
-      // 生产环境记录堆栈前3行以便定位，开发环境记录完整堆栈
-      stack: isDevelopment() ? error.stack : error.stack?.split('\n').slice(0, 3).join('\n'),
+    outcome,
+    request: {
+      headers: maskHeaders(options.requestHeaders),
+      body: options.requestBody !== undefined ? summarizeBody(options.requestBody) : undefined,
     },
   };
 
-  logger.error(logData, `[Error] ${monitor.method} ${monitor.url} (${duration}ms)`);
-}
-
-/**
- * 记录警告日志
- */
-export function logWarning(message: string, data?: unknown): void {
-  if (!isDevelopment()) {
-    return;
+  if (options.requestParams !== undefined) {
+    record.request.params = options.requestParams;
   }
 
-  logger.warn({ data }, `[Warning] ${message}`);
-}
-
-/**
- * 记录信息日志
- */
-export function logInfo(message: string, data?: unknown): void {
-  if (!isDevelopment()) {
-    return;
+  if (options.responseStatus !== undefined) {
+    record.status = options.responseStatus;
   }
 
-  logger.info({ data }, `[Info] ${message}`);
+  if (options.error?.code !== undefined) {
+    record.code = options.error.code;
+  }
+
+  if (options.responseHeaders || options.responseBody !== undefined) {
+    record.response = {};
+
+    if (options.responseHeaders) {
+      record.response.headers = maskHeaders(options.responseHeaders);
+    }
+
+    if (options.responseBody !== undefined) {
+      record.response.body = summarizeBody(options.responseBody);
+    }
+  }
+
+  if (options.error) {
+    record.error = {
+      name: options.error.name,
+      kind: options.error.kind,
+    };
+  }
+
+  const logMessage = `[HTTP] ${monitor.method} ${monitor.url} ${outcome} (${duration}ms)`;
+
+  if (outcome === 'success') {
+    logger.info(record, logMessage);
+  } else {
+    logger.error(record, logMessage);
+  }
 }
 
 /**

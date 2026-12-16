@@ -6,8 +6,6 @@
 import type { ApiResponse, RequestConfig } from '@/models/http';
 import { HttpError } from '@/models/http';
 
-import { httpEvents } from './events';
-
 /**
  * 默认成功判断函数
  */
@@ -34,26 +32,32 @@ export interface ResolveResponseOptions {
   config?: RequestConfig | undefined;
   url: string;
   requestId?: string | undefined;
+  status: number;
 }
 
 /**
  * 根据配置返回 data 或完整响应
- * 业务失败时抛出 HttpError，并按配置决定是否触发 error 事件
+ * 业务失败时抛出 HttpError，skipErrorNotify 记在错误对象上
  */
 export function resolveApiResponse<T>(
   apiResponse: ApiResponse<T>,
   options: ResolveResponseOptions,
 ): T | ApiResponse<T> {
-  const { config, url, requestId } = options;
+  const { config, url, requestId, status } = options;
   const isSuccess = config?.isSuccess ?? defaultIsSuccess;
 
   if (!isSuccess(apiResponse)) {
     const errorOptions: {
+      kind: 'business';
       code: number;
+      status: number;
       url: string;
       requestId?: string;
+      skipErrorNotify?: boolean;
     } = {
+      kind: 'business',
       code: apiResponse.code,
+      status,
       url,
     };
 
@@ -61,11 +65,11 @@ export function resolveApiResponse<T>(
       errorOptions.requestId = requestId;
     }
 
-    const error = new HttpError(apiResponse.message || '请求失败', errorOptions);
-
-    if (!config?.skipErrorNotify) {
-      httpEvents.emit('error', error);
+    if (config?.skipErrorNotify !== undefined) {
+      errorOptions.skipErrorNotify = config.skipErrorNotify;
     }
+
+    const error = new HttpError(apiResponse.message || '请求失败', errorOptions);
 
     throw error;
   }

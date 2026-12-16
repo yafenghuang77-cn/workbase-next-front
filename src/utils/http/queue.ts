@@ -11,6 +11,7 @@ interface QueueTask {
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
   priority: number;
+  signal?: AbortSignal | undefined;
 }
 
 /**
@@ -56,15 +57,38 @@ class RequestQueue {
   /**
    * 添加任务到队列并返回 Promise
    * 有空闲并发额度时同步派发，调用返回时任务已经开始执行
+   * 等待中的任务被 signal 取消时立即拒绝、移出队列、不发请求
    */
-  public enqueue<T>(task: () => Promise<T>, priority: number = 0): Promise<T> {
+  public enqueue<T>(
+    task: () => Promise<T>,
+    priority: number = 0,
+    signal?: AbortSignal,
+  ): Promise<T> {
     return new Promise<T>((resolve, reject) => {
+      // 入队前已取消的请求直接拒绝
+      if (signal?.aborted) {
+        reject(signal.reason ?? new DOMException('The operation was aborted', 'AbortError'));
+        return;
+      }
+
       const queueTask: QueueTask = {
         execute: task,
         resolve: resolve as (value: unknown) => void,
         reject,
         priority,
+        signal,
       };
+
+      // 监听取消信号
+      if (signal) {
+        signal.addEventListener('abort', () => {
+          const index = this.queue.indexOf(queueTask);
+          if (index !== -1) {
+            this.queue.splice(index, 1);
+            reject(signal.reason ?? new DOMException('The operation was aborted', 'AbortError'));
+          }
+        });
+      }
 
       // 二分查找插入位置：优先级高的在前，同优先级保持先后顺序
       let left = 0;

@@ -7,6 +7,16 @@
 - **负责人**：前端团队
 - **目标版本**：v1.0.0
 
+## 实现变更说明
+
+2026-12-16 按 [审阅与整改清单](2026-12-16-http-client-review.md) 调整了实现，以下章节描述的能力已不再与代码一致：
+
+- **请求去重**（2.2.2、5.2）：已删除。相同查询由 TanStack Query 的 `queryKey` 合并。
+- **超时与重试**（2.3.1）：由 `@tanstack/react-query` Hooks 负责，传输层不再内置超时。
+- **Mock 数据**（原 2.3.2）：已删除，不引入 MSW。
+- **日志**（2.2.1）：每个请求输出一条结构化记录，包含请求参数、URL、请求头和响应体，生产环境也输出。
+- **错误通知**：传输层不再触发 `error` 事件，统一由 Query 的错误出口触发。
+
 ## 一、背景与目标
 
 ### 1.1 背景
@@ -258,26 +268,6 @@ await request('/api/user');
 - 可配置重试次数和间隔
 - **主要由 `@tanstack/react-query` 实现，HTTP 层提供错误类型判断**
 
-#### 2.3.2 Mock 数据支持
-
-**需求**：
-
-- 开发环境拦截特定接口
-- 返回预定义的 Mock 数据
-- 支持延迟响应模拟慢接口
-- 配合 MSW（Mock Service Worker）
-
-**接口示例**：
-
-```typescript
-// 配置 Mock
-mockRequest('/api/user', {
-  code: 0,
-  data: { id: 1, name: 'Mock User' },
-  delay: 500,
-});
-```
-
 #### 2.3.3 CSRF 防护
 
 **需求**：
@@ -411,7 +401,6 @@ request('/api/login', { data: { username: 'user', password: '123456' } });
 | 日志库        | `pino`                  | 高性能结构化日志                       |
 | Token 存储    | `localStorage`          | 持久化，支持跨标签页                   |
 | 错误上报      | `@sentry/nextjs`        | 业界标准                               |
-| Mock 数据     | MSW（待实现）           | 拦截网络请求，不侵入代码               |
 
 ### 4.2 架构设计
 
@@ -429,8 +418,6 @@ src/
 │       ├── headers.ts         # 请求头工具
 │       ├── logger.ts          # 日志工具
 │       ├── monitor.ts         # 请求监控（追踪、耗时）
-│       ├── deduplication.ts   # 请求去重
-│       ├── mock.ts            # Mock 数据支持
 │       ├── csrf.ts            # CSRF 防护
 │       ├── security.ts        # 安全工具（脱敏）
 │       ├── queue.ts           # 请求队列与限流
@@ -524,7 +511,6 @@ class HttpEventEmitter {
 | 工厂模式   | 创建不同类型的错误      | `ErrorFactory`               |
 | 策略模式   | 不同的重试策略          | `RetryStrategy`              |
 | 装饰器模式 | 请求日志、监控          | 拦截器                       |
-| 代理模式   | Mock 数据拦截           | `MockProxy`                  |
 
 ## 五、接口设计
 
@@ -556,9 +542,6 @@ httpEvents.offUnauthorized(callback: Function): void
 setGlobalHeaders(headers: Record<string, string>): void
 removeGlobalHeader(key: string): void
 
-// Mock 配置
-mockRequest(url: string, response: any, options?: MockOptions): void
-clearMock(url: string): void
 ```
 
 ### 5.2 类型定义
@@ -569,8 +552,6 @@ interface RequestConfig extends AxiosRequestConfig {
   fullResponse?: boolean; // 是否返回完整响应
   skipErrorNotify?: boolean; // 跳过错误提示
   skipAuth?: boolean; // 跳过 Token
-  deduplicate?: boolean; // 是否去重
-  mockDelay?: number; // Mock 延迟（ms）
 }
 
 // 标准响应
@@ -633,7 +614,6 @@ type HttpEventType =
 - [x] 安全工具 `utils/http/security.ts`
 - [x] 请求队列 `utils/http/queue.ts`
 - [x] 熔断器 `utils/http/circuit-breaker.ts`
-- [ ] Mock 支持 `utils/http/mock.ts`（待实现）
 - [ ] 错误上报集成（通过 httpEvents 预留接口）
 - [ ] 离线缓存 `utils/http/offline.ts`（待实现）
 - [x] 端到端测试
@@ -687,7 +667,6 @@ type HttpEventType =
 | -------------------- | -------------- | ---- | --------------------------- |
 | axios 拦截器性能开销 | 请求变慢       | 低   | 拦截器逻辑简化，性能测试    |
 | 单例模式线程安全     | Token 读写冲突 | 低   | JavaScript 单线程，无此问题 |
-| 请求去重逻辑复杂     | Bug 风险       | 中   | 充分测试，提供开关          |
 | 离线缓存兼容性       | 老浏览器不支持 | 中   | 渐进增强，不影响核心功能    |
 
 ### 7.2 业务风险
@@ -709,7 +688,6 @@ type HttpEventType =
 
 ### 8.2 新增依赖（可选）
 
-- `msw`: ^2.x（Mock Service Worker，开发依赖）
 - `@sentry/nextjs`: ^8.x（错误上报，可选）
 
 ## 九、附录
@@ -725,7 +703,6 @@ type HttpEventType =
 
 | 术语         | 定义                                |
 | ------------ | ----------------------------------- |
-| 请求去重     | 短时间内相同的请求只发送一次        |
 | 熔断器       | 接口故障达到阈值后自动停止调用      |
 | 指数退避     | 重试间隔呈指数增长（1s、2s、4s...） |
 | CSRF Token   | 防止跨站请求伪造的安全令牌          |
@@ -733,7 +710,8 @@ type HttpEventType =
 
 ### 9.3 变更记录
 
-| 日期       | 版本   | 变更内容                                                               | 负责人   |
-| ---------- | ------ | ---------------------------------------------------------------------- | -------- |
-| 2026-12-15 | v1.0.0 | 初始版本                                                               | 前端团队 |
-| 2026-12-16 | v1.1.0 | 质量改进：响应校验、序列化错误、熔断容量、日志策略、队列优化、测试补充 | 前端团队 |
+| 日期       | 版本   | 变更内容                                                                        | 负责人   |
+| ---------- | ------ | ------------------------------------------------------------------------------- | -------- |
+| 2026-12-15 | v1.0.0 | 初始版本                                                                        | 前端团队 |
+| 2026-12-16 | v1.1.0 | 质量改进：响应校验、序列化错误、熔断容量、日志策略、队列优化、测试补充          | 前端团队 |
+| 2026-12-16 | v1.2.0 | 按审阅清单整改：删除去重和 Mock，超时重试移至 Query，日志改为每请求一条完整记录 | 前端团队 |

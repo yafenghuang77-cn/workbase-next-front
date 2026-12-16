@@ -55,7 +55,10 @@ interface MaskConfig {
 /**
  * 检查字段是否敏感
  */
-function isSensitiveKey(key: string, sensitiveKeys: string[]): boolean {
+export function isSensitiveKey(
+  key: string,
+  sensitiveKeys: string[] = DEFAULT_SENSITIVE_KEYS,
+): boolean {
   const lowerKey = key.toLowerCase();
   return sensitiveKeys.some((pattern) => lowerKey.includes(pattern.toLowerCase()));
 }

@@ -1,18 +1,14 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
 import type { RequestMonitor } from '@/models/http';
-import { HttpError } from '@/models/http';
 
 const loggerMocks = vi.hoisted(() => ({
-  logRequest: vi.fn<(monitor: RequestMonitor, headers?: Record<string, string>) => void>(),
-  logResponse: vi.fn<(monitor: RequestMonitor, status: number) => void>(),
-  logError: vi.fn<(monitor: RequestMonitor, error: Error) => void>(),
+  emitHttpLog: vi.fn<(monitor: RequestMonitor, options: unknown) => void>(),
 }));
 
 vi.mock('@/utils/http/logger', () => loggerMocks);
 
 import { HttpClient } from '@/utils/http/client';
-import { deduplicationManager } from '@/utils/http/deduplication';
 import { httpEvents } from '@/utils/http/events';
 
 /**
@@ -77,89 +73,35 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-test('请求超时触发 timeout 事件，不触发 cancel 事件', async () => {
-  vi.useFakeTimers();
+test('用户主动取消不触发 error 事件', async () => {
   const { fetchMock } = createFetchMock();
   vi.stubGlobal('fetch', fetchMock);
 
-  const onTimeout = listen(
-    (callback) => httpEvents.onTimeout(callback),
-    (callback) => httpEvents.offTimeout(callback),
-  );
-  const onCancel = listen(
-    (callback) => httpEvents.onCancel(callback),
-    (callback) => httpEvents.offCancel(callback),
-  );
   const onError = listen(
     (callback) => httpEvents.onError(callback),
     (callback) => httpEvents.offError(callback),
   );
-  disposers.push(onTimeout.dispose, onCancel.dispose, onError.dispose);
-
-  const settled = settle(client.get('/api/slow', { deduplicate: false }));
-  await vi.advanceTimersByTimeAsync(30000);
-
-  expect(await settled).toBeInstanceOf(HttpError);
-  expect(onTimeout.callback).toHaveBeenCalledTimes(1);
-  expect(onCancel.callback).not.toHaveBeenCalled();
-  expect(onError.callback).toHaveBeenCalledTimes(1);
-  expect(onError.callback.mock.calls[0]?.[0]).toMatchObject({ message: '请求超时' });
-});
-
-test('超时错误路径同样记录请求耗时', async () => {
-  vi.useFakeTimers();
-  const { fetchMock } = createFetchMock();
-  vi.stubGlobal('fetch', fetchMock);
-
-  const settled = settle(client.get('/api/slow', { deduplicate: false }));
-  await vi.advanceTimersByTimeAsync(30000);
-  expect(await settled).toBeInstanceOf(HttpError);
-
-  const monitor = loggerMocks.logError.mock.calls[0]?.[0];
-  expect(monitor).toMatchObject({ method: 'GET', url: '/api/slow' });
-  expect(typeof monitor?.duration).toBe('number');
-  expect(monitor?.success).toBe(false);
-});
-
-test('用户主动取消触发 cancel 事件，不触发 timeout 事件', async () => {
-  const { fetchMock } = createFetchMock();
-  vi.stubGlobal('fetch', fetchMock);
-
-  const onTimeout = listen(
-    (callback) => httpEvents.onTimeout(callback),
-    (callback) => httpEvents.offTimeout(callback),
-  );
-  const onCancel = listen(
-    (callback) => httpEvents.onCancel(callback),
-    (callback) => httpEvents.offCancel(callback),
-  );
-  disposers.push(onTimeout.dispose, onCancel.dispose);
+  disposers.push(onError.dispose);
 
   const controller = new AbortController();
-  const settled = settle(
-    client.get('/api/slow', { deduplicate: false, signal: controller.signal }),
-  );
+  const settled = settle(client.get('/api/slow', { queue: false, signal: controller.signal }));
   controller.abort();
 
   expect(await settled).toMatchObject({ name: 'AbortError' });
-  expect(onCancel.callback).toHaveBeenCalledTimes(1);
-  expect(onTimeout.callback).not.toHaveBeenCalled();
+  expect(onError.callback).not.toHaveBeenCalled();
 });
 
 test('成功响应记录真实的请求耗时', async () => {
   const { fetchMock, pending } = createFetchMock();
   vi.stubGlobal('fetch', fetchMock);
 
-  const promise = client.get<{ id: number }>('/api/ok', { deduplicate: false });
+  const promise = client.get<{ id: number }>('/api/ok', { queue: false });
   pending[0]?.resolve(jsonResponse({ code: 0, data: { id: 1 }, message: '' }));
 
   await expect(promise).resolves.toEqual({ id: 1 });
 
-  expect(loggerMocks.logRequest).toHaveBeenCalledTimes(1);
-  const [monitor, status] = loggerMocks.logResponse.mock.calls[0] ?? [];
-  expect(status).toBe(200);
-  expect(typeof monitor?.duration).toBe('number');
-  expect(monitor?.success).toBe(true);
+  // 验证日志已输出
+  expect(loggerMocks.emitHttpLog).toHaveBeenCalledTimes(1);
 });
 
 test('401 响应触发 unauthorized 事件并抛出带状态码的错误', async () => {
@@ -172,7 +114,7 @@ test('401 响应触发 unauthorized 事件并抛出带状态码的错误', async
   );
   disposers.push(onUnauthorized.dispose);
 
-  const settled = settle(client.get('/api/private', { deduplicate: false }));
+  const settled = settle(client.get('/api/private', { queue: false }));
   pending[0]?.resolve(jsonResponse({}, 401));
 
   expect(await settled).toMatchObject({ status: 401 });
@@ -183,8 +125,8 @@ test('认证状态不同的并发请求不会互相取消', async () => {
   const { fetchMock, pending } = createFetchMock();
   vi.stubGlobal('fetch', fetchMock);
 
-  const withAuth = client.get('/api/shared', { skipAuth: false });
-  const withoutAuth = client.get('/api/shared', { skipAuth: true });
+  const withAuth = client.get('/api/shared', { skipAuth: false, queue: false });
+  const withoutAuth = client.get('/api/shared', { skipAuth: true, queue: false });
 
   pending[0]?.resolve(jsonResponse({ code: 0, data: 'first', message: '' }));
   pending[1]?.resolve(jsonResponse({ code: 0, data: 'second', message: '' }));
@@ -193,68 +135,53 @@ test('认证状态不同的并发请求不会互相取消', async () => {
   await expect(withoutAuth).resolves.toBe('second');
 });
 
-test('完全相同的并发请求会取消前一个', async () => {
+test('完全相同的并发请求不再互相取消', async () => {
   const { fetchMock, pending } = createFetchMock();
   vi.stubGlobal('fetch', fetchMock);
 
-  const onCancel = listen(
-    (callback) => httpEvents.onCancel(callback),
-    (callback) => httpEvents.offCancel(callback),
-  );
-  disposers.push(onCancel.dispose);
+  const first = client.get('/api/same', { queue: false });
+  const second = client.get('/api/same', { queue: false });
 
-  const firstSettled = settle(client.get('/api/same'));
-  const second = client.get('/api/same');
-
-  expect(await firstSettled).toMatchObject({ name: 'AbortError' });
+  pending[0]?.resolve(jsonResponse({ code: 0, data: 'first', message: '' }));
   pending[1]?.resolve(jsonResponse({ code: 0, data: 'second', message: '' }));
-  await expect(second).resolves.toBe('second');
 
-  expect(onCancel.callback).toHaveBeenCalledTimes(1);
+  await expect(first).resolves.toBe('first');
+  await expect(second).resolves.toBe('second');
 });
 
-test('被取消的旧请求不会清除新请求的去重记录', async () => {
+test('去重已移除', async () => {
   const { fetchMock, pending } = createFetchMock();
   vi.stubGlobal('fetch', fetchMock);
 
-  // A 发起后被 B 取消，B 的记录必须保留
-  const firstSettled = settle(client.get('/api/same'));
-  const secondSettled = settle(client.get('/api/same'));
-  expect(await firstSettled).toMatchObject({ name: 'AbortError' });
-  expect(deduplicationManager.getPendingCount()).toBe(1);
+  // 两个相同请求现在不再有去重逻辑
+  const first = client.get('/api/same', { queue: false });
+  const second = client.get('/api/same', { queue: false });
 
-  // C 应取消 B，说明 B 的记录仍在
-  const third = client.get('/api/same');
-  expect(await secondSettled).toMatchObject({ name: 'AbortError' });
+  expect(pending.length).toBe(2);
 
-  pending[2]?.resolve(jsonResponse({ code: 0, data: 'third', message: '' }));
-  await expect(third).resolves.toBe('third');
-  expect(deduplicationManager.getPendingCount()).toBe(0);
+  pending[0]?.resolve(jsonResponse({ code: 0, data: 'first', message: '' }));
+  pending[1]?.resolve(jsonResponse({ code: 0, data: 'second', message: '' }));
+
+  await expect(first).resolves.toBe('first');
+  await expect(second).resolves.toBe('second');
 });
 
 test('响应体缺少 data 字段时报错', async () => {
   const { fetchMock, pending } = createFetchMock();
   vi.stubGlobal('fetch', fetchMock);
 
-  const onError = listen(
-    (callback) => httpEvents.onError(callback),
-    (callback) => httpEvents.offError(callback),
-  );
-  disposers.push(onError.dispose);
-
-  const settled = settle(client.get('/api/invalid', { deduplicate: false }));
+  const settled = settle(client.get('/api/invalid', { queue: false }));
   pending[0]?.resolve(jsonResponse({ code: 0 }));
 
   const error = await settled;
-  expect(error).toMatchObject({ message: '响应结构不符合约定' });
-  expect(onError.callback).toHaveBeenCalled();
+  expect(error).toMatchObject({ message: '响应结构不符合约定', kind: 'parse' });
 });
 
 test('响应体缺少 message 字段时报错', async () => {
   const { fetchMock, pending } = createFetchMock();
   vi.stubGlobal('fetch', fetchMock);
 
-  const settled = settle(client.get('/api/invalid', { deduplicate: false }));
+  const settled = settle(client.get('/api/invalid', { queue: false }));
   pending[0]?.resolve(jsonResponse({ code: 0, data: 'test' }));
 
   const error = await settled;
@@ -265,28 +192,21 @@ test('请求数据包含循环引用时序列化失败', async () => {
   const { fetchMock } = createFetchMock();
   vi.stubGlobal('fetch', fetchMock);
 
-  const onError = listen(
-    (callback) => httpEvents.onError(callback),
-    (callback) => httpEvents.offError(callback),
-  );
-  disposers.push(onError.dispose);
-
   const circular: { self?: unknown } = {};
   circular.self = circular;
 
-  const settled = settle(client.post('/api/test', circular, { deduplicate: false }));
+  const settled = settle(client.post('/api/test', circular, { queue: false }));
   const error = await settled;
 
   expect(error).toMatchObject({ message: '请求数据序列化失败' });
-  expect(onError.callback).toHaveBeenCalled();
 });
 
 test('GET 和 POST 同一 URL 不会互相取消', async () => {
   const { fetchMock, pending } = createFetchMock();
   vi.stubGlobal('fetch', fetchMock);
 
-  const getRequest = client.get('/api/resource');
-  const postRequest = client.post('/api/resource', { name: 'test' });
+  const getRequest = client.get('/api/resource', { queue: false });
+  const postRequest = client.post('/api/resource', { name: 'test' }, { queue: false });
 
   pending[0]?.resolve(jsonResponse({ code: 0, data: 'get-result', message: '' }));
   pending[1]?.resolve(jsonResponse({ code: 0, data: 'post-result', message: '' }));

@@ -54,7 +54,7 @@ test.each([
   ['查询', QueryTrigger, 'error'],
 ] as const)('%s抛出 HTTP 错误时不再重复触发 error 事件', async (_name, Trigger, settledText) => {
   const onError = countErrorEvents();
-  const error = new HttpError('请求失败', { status: 500 });
+  const error = new HttpError('请求失败', { kind: 'http', status: 500, skipErrorNotify: true });
 
   render(
     <QueryProvider>
