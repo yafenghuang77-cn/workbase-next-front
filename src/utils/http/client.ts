@@ -195,6 +195,9 @@ export class HttpClient {
       controller = new AbortController();
     }
 
+    // 超时标记（用于降级分支区分超时和取消）
+    let isTimedOut = false;
+
     // 合并用户提供的 signal
     let finalSignal: AbortSignal = controller.signal;
     if (config.signal) {
@@ -227,6 +230,7 @@ export class HttpClient {
     }
 
     const timeoutId = setTimeout(() => {
+      isTimedOut = true;
       controller.abort(new TimeoutError());
     }, this.timeout);
 
@@ -284,8 +288,12 @@ export class HttpClient {
         logError(monitor, error);
       }
 
-      // 处理超时错误（可能是 TimeoutError 或包含 timeout 的 AbortError）
-      if (error instanceof TimeoutError || (error instanceof Error && isTimeoutError(error))) {
+      // 处理超时错误（使用标记变量确保旧浏览器也能正确识别）
+      if (
+        isTimedOut ||
+        error instanceof TimeoutError ||
+        (error instanceof Error && isTimeoutError(error))
+      ) {
         const timeoutError = new HttpError('请求超时', { url, cause: error as Error });
         httpEvents.emit('timeout', timeoutError);
         httpEvents.emit('error', timeoutError);
