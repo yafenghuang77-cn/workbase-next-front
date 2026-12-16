@@ -49,6 +49,8 @@ export interface RequestConfig extends Omit<RequestInit, 'method' | 'headers' | 
   queue?: boolean;
   /** 是否启用熔断器，默认 true */
   circuitBreaker?: boolean;
+  /** 超时毫秒数，含排队时间，默认 30000 */
+  timeout?: number;
   /** AbortSignal，用于取消请求 */
   signal?: AbortSignal;
   /** 自定义成功判断函数 */
@@ -138,10 +140,13 @@ export class TimeoutError extends Error {
 /**
  * HTTP 事件类型
  */
-export type HttpEventType =
-  | 'error' // 请求错误
-  | 'unauthorized' // 401 未授权
-  | 'forbidden'; // 403 禁止访问
+export interface HttpEventMap {
+  error: Error;
+  unauthorized: void;
+  forbidden: void;
+}
+
+export type HttpEventType = keyof HttpEventMap;
 
 /**
  * HTTP 事件回调
@@ -200,3 +205,14 @@ export type GlobalHeaders = Record<string, string>;
 export type ResponseTransformer<T = unknown> = (
   response: Response,
 ) => T | ApiResponse<T> | Promise<T | ApiResponse<T>>;
+
+export interface RawResponses {
+  text: string;
+  blob: Blob;
+  arrayBuffer: ArrayBuffer;
+  none: void;
+}
+
+export type RawOptions<R extends keyof RawResponses> = { responseType: R; fullResponse?: false };
+export type JsonOptions = { responseType?: 'json'; fullResponse?: false };
+export type FullOptions = { responseType?: 'json'; fullResponse: true };

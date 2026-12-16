@@ -5,6 +5,8 @@
 
 import type { TokenConfig } from '@/models/http';
 
+import { changeRequestScope } from './scope';
+
 /**
  * 默认配置
  */
@@ -48,16 +50,20 @@ export class TokenManager {
    * 设置 Token
    */
   public setToken(token: string): void {
+    const changed = this.token !== token;
     this.token = token;
     this.saveToStorage(token);
+    if (changed) changeRequestScope();
   }
 
   /**
    * 清除 Token
    */
   public clearToken(): void {
+    const changed = this.token !== null;
     this.token = null;
     this.removeFromStorage();
+    if (changed) changeRequestScope();
   }
 
   /**

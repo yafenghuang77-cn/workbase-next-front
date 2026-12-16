@@ -11,7 +11,7 @@ interface QueueTask {
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
   priority: number;
-  signal?: AbortSignal | undefined;
+  detach?: () => void;
 }
 
 /**
@@ -76,18 +76,20 @@ class RequestQueue {
         resolve: resolve as (value: unknown) => void,
         reject,
         priority,
-        signal,
       };
 
       // 监听取消信号
       if (signal) {
-        signal.addEventListener('abort', () => {
+        const onAbort = () => {
           const index = this.queue.indexOf(queueTask);
           if (index !== -1) {
+            queueTask.detach?.();
             this.queue.splice(index, 1);
             reject(signal.reason ?? new DOMException('The operation was aborted', 'AbortError'));
           }
-        });
+        };
+        signal.addEventListener('abort', onAbort);
+        queueTask.detach = () => signal.removeEventListener('abort', onAbort);
       }
 
       // 二分查找插入位置：优先级高的在前，同优先级保持先后顺序
@@ -119,6 +121,7 @@ class RequestQueue {
         break;
       }
 
+      task.detach?.();
       this.running++;
 
       let execution: Promise<unknown>;
@@ -172,6 +175,7 @@ class RequestQueue {
     const pending = this.queue;
     this.queue = [];
     pending.forEach((task) => {
+      task.detach?.();
       task.reject(new QueueClearedError());
     });
   }

@@ -1,5 +1,5 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { HttpError } from '@/models/http';
@@ -39,7 +39,7 @@ function QueryTrigger({ error }: { error: Error }) {
 const disposers: Array<() => void> = [];
 
 function countErrorEvents() {
-  const callback = vi.fn<(error: HttpError) => void>();
+  const callback = vi.fn<(error: Error) => void>();
   httpEvents.onError(callback);
   disposers.push(() => httpEvents.offError(callback));
   return callback;
@@ -90,4 +90,14 @@ test.each([
 
   expect(onError).toHaveBeenCalledTimes(1);
   expect(onError.mock.calls[0]?.[0]).toBe(error);
+});
+
+test('本地异常不重试，临时服务不可用按上限重试', () => {
+  const { result } = renderHook(() => useQueryClient(), { wrapper: QueryProvider });
+  const retry = result.current.getDefaultOptions().queries?.retry;
+  if (typeof retry !== 'function') throw new Error('缺少查询重试策略');
+  expect(retry(0, new Error('输入不合法'))).toBe(false);
+  const unavailable = new HttpError('不可用', { kind: 'http', status: 503 });
+  expect(retry(0, unavailable)).toBe(true);
+  expect(retry(2, unavailable)).toBe(false);
 });

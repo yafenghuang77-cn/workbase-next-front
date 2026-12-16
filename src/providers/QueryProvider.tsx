@@ -5,14 +5,15 @@
  * 提供全局数据缓存和请求状态管理
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 
 import { HttpError } from '@/models/http';
-import { isCancelError } from '@/utils/http/error';
+import { isTransientError } from '@/utils/http/error';
 import { httpEvents } from '@/utils/http/events';
+import { getRequestScope, subscribeRequestScope } from '@/utils/http/scope';
 
 /**
  * Query Provider Props
@@ -36,28 +37,7 @@ export function QueryProvider({ children }: QueryProviderProps) {
             staleTime: 5 * 60 * 1000,
             // 缓存时间（10 分钟）
             gcTime: 10 * 60 * 1000,
-            // 智能重试：只重试网络错误、超时、5xx
-            retry: (failureCount, error) => {
-              if (error instanceof HttpError) {
-                // 业务错误、解析错误、4xx、熔断拒绝不重试
-                if (
-                  error.kind === 'business' ||
-                  error.kind === 'parse' ||
-                  error.kind === 'circuit'
-                ) {
-                  return false;
-                }
-                if (error.status !== undefined && error.status >= 400 && error.status < 500) {
-                  return false;
-                }
-              }
-              // 取消的请求不重试
-              if (error instanceof Error && isCancelError(error)) {
-                return false;
-              }
-              // 最多重试 2 次
-              return failureCount < 2;
-            },
+            retry: (failureCount, error) => failureCount < 2 && isTransientError(error),
             // 重试延迟（指数退避）
             retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
             // 窗口聚焦时重新获取
@@ -91,6 +71,20 @@ export function QueryProvider({ children }: QueryProviderProps) {
           },
         }),
       }),
+  );
+
+  useEffect(
+    () =>
+      subscribeRequestScope(() => {
+        // removeQueries 会同时取消仍在执行的请求，仅清除由 HTTP Hook 管理的旧查询。
+        queryClient.removeQueries({
+          predicate: (query) => {
+            const scope = query.meta?.['httpRequestScope'];
+            return typeof scope === 'number' && scope !== getRequestScope();
+          },
+        });
+      }),
+    [queryClient],
   );
 
   return (

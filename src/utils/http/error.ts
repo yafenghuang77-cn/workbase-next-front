@@ -12,10 +12,11 @@ import { HttpError, TimeoutError } from '@/models/http';
 export function isNetworkError(error: Error): boolean {
   const message = error.message.toLowerCase();
   return (
-    message.includes('network') ||
-    message.includes('fetch') ||
-    message.includes('failed to fetch') ||
-    (typeof navigator !== 'undefined' && !navigator.onLine)
+    message.includes('networkerror') ||
+    message.includes('network error') ||
+    message === 'failed to fetch' ||
+    message === 'fetch failed' ||
+    message === 'load failed'
   );
 }
 
@@ -63,7 +64,9 @@ export interface RequestErrorContext {
   /** 请求 URL */
   url: string;
   /** 超时计时器是否已触发 */
-  isTimedOut: boolean;
+  isTimedOut?: boolean;
+  requestId?: string;
+  method?: string;
   /** 是否跳过全局错误提示 */
   skipErrorNotify?: boolean | undefined;
 }
@@ -80,55 +83,16 @@ export interface RequestErrorContext {
  * 不触发事件：错误通知统一由 Query 的 onError 出口处理
  */
 export function toRequestError(error: unknown, context: RequestErrorContext): Error {
-  const { url, isTimedOut, skipErrorNotify } = context;
-
-  if (error instanceof HttpError) {
-    return error;
-  }
-
-  if (!(error instanceof Error)) {
-    const unknownError = new HttpError('请求失败', {
-      kind: 'http',
-      url,
-      ...(skipErrorNotify !== undefined && { skipErrorNotify }),
-    });
-    return unknownError;
-  }
-
-  // 超时错误
-  if (isTimedOut || isTimeoutError(error)) {
-    const timeoutError = new HttpError('请求超时', {
-      kind: 'timeout',
-      url,
-      cause: error,
-      ...(skipErrorNotify !== undefined && { skipErrorNotify }),
-    });
-    return timeoutError;
-  }
-
-  // 请求取消：不包装
-  if (isCancelError(error)) {
-    return error;
-  }
-
-  // 网络错误
-  if (isNetworkError(error)) {
-    const networkError = new HttpError('网络连接失败', {
-      kind: 'network',
-      url,
-      cause: error,
-      ...(skipErrorNotify !== undefined && { skipErrorNotify }),
-    });
-    return networkError;
-  }
-
-  const httpError = new HttpError(error.message || '请求失败', {
-    kind: 'http',
-    url,
-    cause: error,
-    ...(skipErrorNotify !== undefined && { skipErrorNotify }),
-  });
-  return httpError;
+  if (error instanceof HttpError) return error;
+  const { isTimedOut, skipErrorNotify, ...details } = context;
+  const options = { ...details, ...(skipErrorNotify !== undefined && { skipErrorNotify }) };
+  if (!(error instanceof Error)) return new HttpError('请求失败', { ...options, kind: 'http' });
+  if (isTimedOut || isTimeoutError(error))
+    return new HttpError('请求超时', { ...options, kind: 'timeout', cause: error });
+  if (isCancelError(error)) return error;
+  if (isNetworkError(error))
+    return new HttpError('网络连接失败', { ...options, kind: 'network', cause: error });
+  return new HttpError(error.message || '请求失败', { ...options, kind: 'http', cause: error });
 }
 
 /**
@@ -155,4 +119,14 @@ export function formatErrorMessage(error: HttpError): string {
     return '网络连接失败，请检查网络';
   }
   return error.message || '请求失败';
+}
+
+// 仅传输故障参与重试和熔断，避免调用方配置错误影响同接口的其他请求。
+export function isTransientError(error: unknown): boolean {
+  if (!(error instanceof HttpError)) return false;
+  return (
+    error.kind === 'network' ||
+    error.kind === 'timeout' ||
+    (error.kind === 'http' && [500, 502, 503, 504].includes(error.status ?? 0))
+  );
 }

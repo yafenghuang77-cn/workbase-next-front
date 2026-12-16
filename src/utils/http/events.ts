@@ -3,7 +3,7 @@
  * 用于错误提示、401 跳转等事件的发布订阅
  */
 
-import type { HttpError, HttpEventType } from '@/models/http';
+import type { HttpEventMap, HttpEventType } from '@/models/http';
 
 /**
  * HTTP 事件回调
@@ -32,7 +32,7 @@ export class HttpEventEmitter {
   /**
    * 注册事件监听器
    */
-  public on<T = unknown>(event: HttpEventType, callback: EventCallback<T>): void {
+  public on<K extends HttpEventType>(event: K, callback: EventCallback<HttpEventMap[K]>): void {
     if (!this.listeners.has(event)) {
       this.listeners.set(event, new Set());
     }
@@ -45,7 +45,7 @@ export class HttpEventEmitter {
   /**
    * 移除事件监听器
    */
-  public off<T = unknown>(event: HttpEventType, callback: EventCallback<T>): void {
+  public off<K extends HttpEventType>(event: K, callback: EventCallback<HttpEventMap[K]>): void {
     const callbacks = this.listeners.get(event);
     if (callbacks) {
       callbacks.delete(callback as EventCallback);
@@ -58,7 +58,7 @@ export class HttpEventEmitter {
   /**
    * 触发事件
    */
-  public emit<T = unknown>(event: HttpEventType, data: T): void {
+  public emit<K extends HttpEventType>(event: K, data: HttpEventMap[K]): void {
     const callbacks = this.listeners.get(event);
     if (callbacks) {
       callbacks.forEach((callback) => {
@@ -112,14 +112,14 @@ class HttpEvents {
   /**
    * 监听请求错误
    */
-  public onError(callback: EventCallback<HttpError>): void {
+  public onError(callback: EventCallback<Error>): void {
     this.emitter.on('error', callback);
   }
 
   /**
    * 移除错误监听器
    */
-  public offError(callback: EventCallback<HttpError>): void {
+  public offError(callback: EventCallback<Error>): void {
     this.emitter.off('error', callback);
   }
 
@@ -154,7 +154,7 @@ class HttpEvents {
   /**
    * 触发事件（内部使用）
    */
-  public emit<T = unknown>(event: HttpEventType, data: T): void {
+  public emit<K extends HttpEventType>(event: K, data: HttpEventMap[K]): void {
     this.emitter.emit(event, data);
   }
 }

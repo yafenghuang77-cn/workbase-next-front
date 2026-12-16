@@ -1,56 +1,42 @@
-/**
- * 请求头管理工具
- * 管理全局和局部请求头
- */
-
 import type { GlobalHeaders } from '@/models/http';
 
-/**
- * 全局请求头
- */
-let globalHeaders: GlobalHeaders = {};
+import { changeRequestScope } from './scope';
 
-/**
- * 设置全局请求头
- */
+const globalHeaders = new Headers();
+
 export function setGlobalHeaders(headers: GlobalHeaders): void {
-  globalHeaders = { ...globalHeaders, ...headers };
+  let changed = false;
+  for (const [name, value] of new Headers(headers)) {
+    if (globalHeaders.get(name) !== value) {
+      globalHeaders.set(name, value);
+      changed = true;
+    }
+  }
+  if (changed) changeRequestScope();
 }
 
-/**
- * 获取全局请求头
- */
 export function getGlobalHeaders(): GlobalHeaders {
-  return { ...globalHeaders };
+  return Object.fromEntries(globalHeaders);
 }
 
-/**
- * 移除指定的全局请求头
- */
 export function removeGlobalHeader(key: string): void {
-  delete globalHeaders[key];
+  if (globalHeaders.has(key)) {
+    globalHeaders.delete(key);
+    changeRequestScope();
+  }
 }
 
-/**
- * 清空所有全局请求头
- */
 export function clearGlobalHeaders(): void {
-  globalHeaders = {};
+  const keys = [...globalHeaders.keys()];
+  if (!keys.length) return;
+  for (const key of keys) globalHeaders.delete(key);
+  changeRequestScope();
 }
 
-/**
- * 合并请求头
- * 优先级：局部 > 全局
- * 只在实际需要时才拷贝 globalHeaders
- */
-export function mergeHeaders(...headers: Array<GlobalHeaders | undefined>): GlobalHeaders {
-  const filtered = headers.filter((h): h is GlobalHeaders => h !== undefined);
-  if (filtered.length === 0) {
-    return {};
+export function mergeHeaders(...sources: Array<GlobalHeaders | undefined>): GlobalHeaders {
+  const headers = new Headers();
+  for (const source of sources) {
+    if (source) for (const [key, value] of Object.entries(source)) headers.set(key, value);
   }
-  const result: GlobalHeaders = {};
-  for (const header of filtered) {
-    Object.assign(result, header);
-  }
-  return result;
+  return Object.fromEntries(headers);
 }

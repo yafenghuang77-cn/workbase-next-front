@@ -108,3 +108,15 @@ test('任务同步抛错时归还并发额度', async () => {
 
   expect(requestQueue.getStatus().running).toBe(0);
 });
+
+test('任务出队和清空时释放等待期间的监听器', async () => {
+  const { signal } = new AbortController();
+  const remove = vi.spyOn(signal, 'removeEventListener');
+  requestQueue.setMaxConcurrent(1);
+  const running = requestQueue.enqueue(() => Promise.resolve(1), 0, signal);
+  const queued = requestQueue.enqueue(() => Promise.resolve(2), 0, signal);
+  requestQueue.clear();
+  await expect(queued).rejects.toBeInstanceOf(QueueClearedError);
+  await running;
+  expect(remove).toHaveBeenCalledTimes(2);
+});
