@@ -3,9 +3,7 @@ import { Suspense } from 'react';
 import { AntdRegistry } from '@ant-design/nextjs-registry';
 import type { Metadata } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
-import { NextIntlClientProvider } from 'next-intl';
 
-import { getAppLocale } from '@/i18n/messages';
 import AppProviders from '@/providers/AppProviders';
 
 import './globals.css';
@@ -26,18 +24,13 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
-    <html
-      lang={getAppLocale()}
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-    >
+    <html lang="zh-CN" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col">
         <Suspense fallback={null}>
           <AntdRegistry>
-            <NextIntlClientProvider>
-              <AppProviders loginPath={process.env['LOGIN_PATH'] || undefined}>
-                {children}
-              </AppProviders>
-            </NextIntlClientProvider>
+            <AppProviders loginPath={process.env['LOGIN_PATH'] || undefined}>
+              {children}
+            </AppProviders>
           </AntdRegistry>
         </Suspense>
       </body>

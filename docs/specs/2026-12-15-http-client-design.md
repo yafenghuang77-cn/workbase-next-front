@@ -234,13 +234,12 @@ controller.abort(); // 手动取消
 // 生产: https://api.example.com
 ```
 
-#### 2.2.5 国际化支持
+#### 2.2.5 请求语言
 
 **需求**：
 
-- 自动从 `next-intl` 获取当前语言
+- 浏览器从页面的 `lang` 属性读取简体中文语言标识 `zh-CN`
 - 在请求头中携带 `Accept-Language`
-- 支持后端返回的多语言错误信息
 
 **接口示例**：
 
@@ -604,7 +603,7 @@ type HttpEventType =
 - [x] 日志工具 `utils/http/logger.ts`
 - [x] 并发控制 `utils/http/deduplication.ts`
 - [x] 多环境配置
-- [x] 国际化支持
+- [x] 请求语言
 - [x] 客户端标识
 - [x] 集成测试
 
@@ -683,7 +682,6 @@ type HttpEventType =
 
 - `axios`: ^1.7.9（已安装）
 - `@tanstack/react-query`: ^5.62.14（已安装）
-- `next-intl`: ^3.27.4（已安装）
 - `antd`: ^5.22.6（已安装，用于 message.error）
 
 ### 8.2 新增依赖（可选）

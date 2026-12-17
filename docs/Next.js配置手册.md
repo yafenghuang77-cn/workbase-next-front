@@ -11,7 +11,7 @@
 - **依赖** 仅将确需额外编译的包名放入 `transpilePackages`，当前列表为空。发布原始 TypeScript 或 JSX 的第三方包是典型场景。
 - **部署** 已确定使用 Docker，现阶段保留 `next start`。若以后改用 `output: 'standalone'`，需要同步调整启动命令和静态文件复制步骤。CDN、文件追踪例外和跨实例缓存待部署阶段确认。
 - **请求** 根路径 `/api`、`/workbase-api` 使用独立后端。图片目录与代理目标按环境配置。工作台已设置响应头并关闭 `poweredByHeader`。账户组件读取会话指定 `no-store`，不要共享私有会话。
-- **单独维护** 环境变量提供的代理和图片地址，以及末尾的 next-intl 插件。它们属于项目接入逻辑。语言来自 `src/i18n/request.ts`，无需再填 Pages Router 的 `i18n`。
+- **单独维护** 环境变量提供的代理和图片地址。
 
 ## 如何读表
 
@@ -60,7 +60,7 @@
 | `headers`                       | `() => Promise<Header[]> / Header[]`                                                | —                         | 按路径设置响应头             | 统一响应策略时与网关分工                   |
 | `htmlLimitedBots`               | `RegExp`                                                                            | —                         | 需要阻塞式元数据的爬虫规则   | 沿用默认                                   |
 | `httpAgentOptions`              | `{ keepAlive?: boolean; }`                                                          | 见子项                    | HTTP连接复用                 | 沿用默认                                   |
-| `i18n`                          | `I18NConfig / null`                                                                 | `null`                    | Pages路由国际化              | Pages 专用，沿用 next-intl                 |
+| `i18n`                          | `I18NConfig / null`                                                                 | `null`                    | Pages路由国际化              | Pages 专用，当前无需配置                   |
 | `images`                        | `ImageConfig`                                                                       | 见子项                    | 图片加载与优化               | 有图片源时再配                             |
 | `instrumentationClientInject`   | `string[]`                                                                          | `[]`                      | 注入客户端监测模块           | 沿用默认                                   |
 | `instrumentationInject`         | `string[]`                                                                          | `[]`                      | 注入服务端监测模块           | 沿用默认                                   |

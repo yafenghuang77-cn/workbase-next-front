@@ -15,6 +15,6 @@ export default defineConfig({
     command: 'pnpm dev --hostname 127.0.0.1 --port 3210',
     port: 3210,
     timeout: 120000,
-    env: { APP_LOCALE: process.env['APP_LOCALE'] ?? 'zh-CN', NEXT_TELEMETRY_DISABLED: '1' },
+    env: { NEXT_TELEMETRY_DISABLED: '1' },
   },
 });

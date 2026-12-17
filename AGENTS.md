@@ -2,7 +2,7 @@
 
 本指南适用于整个仓库。默认使用简体中文沟通。开始工作前查看 `git status --short`、目标模块、相关测试和[前端开发规范](docs/前端规范.md)。保留用户已有的暂存和未暂存修改，避免无关重构与全仓格式化。
 
-项目使用 Next.js App Router、React、TypeScript、Ant Design、Tailwind CSS、Less 和 next-intl。开发环境与 CI 对齐，使用 Node.js 24 和 `package.json` 中 `packageManager` 指定的 pnpm。依赖版本以锁文件和本地安装结果为准。执行命令前先核对下方人工操作限制。
+项目使用 Next.js App Router、React、TypeScript、Ant Design、Tailwind CSS 和 Less。开发环境与 CI 对齐，使用 Node.js 24 和 `package.json` 中 `packageManager` 指定的 pnpm。依赖版本以锁文件和本地安装结果为准。执行命令前先核对下方人工操作限制。
 
 ## 必须由人工手动执行的操作
 
@@ -35,7 +35,7 @@
 | `src/constants/`                                      | 跨模块共享的常量、枚举和固定映射。                                                                    |
 | `src/utils/`、`src/utils/http/`                       | 通用纯函数及基础设施工具。HTTP 请求封装、超时和通用错误处理放在 `http/` 下。                          |
 | `src/providers/`                                      | 应用级上下文、Ant Design 语言配置和主题 Token，入口为 `AppProviders.tsx` 和 `theme.ts`。              |
-| `src/config/`、`src/i18n/`                            | 应用配置、国际化请求配置和多语言文案。                                                  |
+| `src/config/`                            | 应用配置。                                                  |
 | `src/assets/`、`src/styles/`                          | 由源码导入的静态资源和共享样式。Tailwind 主题与全局基础样式入口保留在 `src/app/globals.css`。         |
 | `public/`                                             | 通过站点根路径直接访问的公开静态资源，禁止存放私密文件。                                              |
 | `config/`                                             | 工程辅助配置和自定义检查插件，如 Oxlint 插件封装。                                                    |
@@ -94,13 +94,13 @@
 - 表单明确初始值、校验时机、提交中状态和失败恢复方式。防止重复提交，失败后保留可修正的输入。前端权限控制用于界面呈现，受保护的操作仍须由服务端校验。
 - 区分加载中、无数据、无匹配结果、无权限和请求失败。错误提示说明用户可采取的下一步。日志和提示不暴露密钥、令牌、个人信息或内部堆栈。
 
-### 页面、样式与国际化
+### 页面、样式与文案
 
-- 优先复用现有组件和 Ant Design 公开接口。保留根布局中的 `Suspense`、`AntdRegistry`、`NextIntlClientProvider` 和 `AppProviders`。仅在 `src/providers/AppProviders.tsx` 引入 `ConfigProvider`。
+- 优先复用现有组件和 Ant Design 公开接口。保留根布局中的 `Suspense`、`AntdRegistry` 和 `AppProviders`。仅在 `src/providers/AppProviders.tsx` 引入 `ConfigProvider`。
 - 主题 Token 集中在 `src/providers/theme.ts`。优先使用 Token 和组件语义样式接口，避免依赖 antd 内部 DOM 层级、生成类名或全局强制覆盖。
 - Tailwind 主题及全局基础样式放在 `src/app/globals.css`。局部样式优先使用 CSS Modules，Less 使用 `*.module.less`。通过 `styles['home']` 访问时核对类名，现有声明无法检查具体拼写。
 - 使用语义化结构、可访问名称和可见焦点。弹窗检查键盘关闭与焦点恢复，表单错误与字段关联。检查窄屏、长文案、内容溢出及实际支持的主题，避免只靠颜色传递状态。
-- 使用中文命名空间，直接将中文原文传给 `t()`。在 `src/i18n/messages.ts` 中维护中文键与英文译文，保留相同的插值参数，中文资源由键生成。默认中文，调整 `APP_LOCALE` 后重启开发服务，路由不加语言前缀。
+- 界面直接使用简体中文，动态内容通过 JSX 或模板字符串插入。
 - 默认环境由 Next.js 原生加载。显式指定 `APP_ENV` 时使用 POSIX Shell 选择环境文件，禁止使用 Node.js 脚本识别环境。确定的配置直接读取 `process.env`，必要时提供默认值。登录跳转、请求凭据在使用时校验。固定代理和图片地址直接使用，不在启动时额外校验。不要提交本地环境文件或将秘密值写入客户端可见的变量。
 
 ## 场景与工具选择指引
@@ -117,7 +117,6 @@
 | **表单处理**             | `react-hook-form`、`zod`         | 复杂表单用 react-hook-form 管理状态，用 Zod 定义校验规则。简单表单可用受控组件。                  |
 | **数据请求**             | `@tanstack/react-query`、`axios` | 客户端数据请求用 TanStack Query 管理缓存和状态，底层请求用 `src/utils/http/` 封装的 axios。       |
 | **状态管理**             | `zustand`                        | 跨页面共享的客户端状态（如用户信息、全局配置）。页面内状态优先用 Hook 和 URL 参数。               |
-| **国际化**               | `next-intl`                      | 所有用户可见文案。用中文文案作为消息键，例如 `useTranslations('首页')` 和 `t('应用中心')`。 |
 | **日期时间**             | `dayjs`                          | 日期格式化、解析和计算。服务端返回 ISO 8601，前端按用户时区展示。                                 |
 | **数据校验**             | `zod`                            | 后端接口响应和用户输入的运行时校验。与 TypeScript 类型保持同步。                         |
 | **图标**                 | `@ant-design/icons`              | 业务图标优先使用 antd 内置图标库。自定义图标用 SVG 组件或 iconfont。                              |
@@ -306,7 +305,7 @@
 - **文档**。检查路径、链接和命令。根目录 `AGENTS.md` 被 Markdownlint 和 Oxfmt 默认忽略，修改时使用 `pnpm exec markdownlint-cli2 -` 从标准输入检查中文正文，并比对 Next.js 自动维护区块。
 - **代码提交前**。运行 `pnpm check` 完成上述五项静态检查。修改工程检查规则后追加 `pnpm test:lint`，调整文件或导出后可用 `pnpm lint:unused`。
 - **单元与组件**。例如 `pnpm test tests/unit/providers.test.tsx` 运行指定文件，`pnpm test` 运行全部 Vitest 用例，`pnpm test:coverage` 生成覆盖率报告。
-- **浏览器**。确认本机 Chrome 可用、端口 3210 空闲且同仓库没有其他开发服务，再运行 `pnpm test:e2e`。不要擅自终止用户进程。涉及语言时追加 `APP_LOCALE=en-US pnpm test:e2e`。
+- **浏览器**。确认本机 Chrome 可用、端口 3210 空闲且同仓库没有其他开发服务，再运行 `pnpm test:e2e`。不要擅自终止用户进程。
 - **完整 CI 检查**。`pnpm check:ci` 依次执行静态检查、未使用代码检查、覆盖率和端到端测试，不包含生产打包。生产打包遵循人工操作限制。
 
 ## Next.js 官方指引（中文译文）

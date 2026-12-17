@@ -1,5 +1,4 @@
 import type { NextConfig } from 'next';
-import createNextIntlPlugin from 'next-intl/plugin';
 
 const nextConfig: NextConfig = {
   // 实验性功能集中在这里，升级 Next.js 时需核对兼容性。
@@ -112,5 +111,4 @@ const nextConfig: NextConfig = {
   },
 };
 
-// 接入 next-intl，由请求配置提供当前语言、翻译消息和时区。
-export default createNextIntlPlugin('./src/i18n/request.ts')(nextConfig);
+export default nextConfig;
