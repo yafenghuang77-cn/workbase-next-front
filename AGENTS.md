@@ -35,7 +35,7 @@
 | `src/constants/`                                      | 跨模块共享的常量、枚举和固定映射。                                                                    |
 | `src/utils/`、`src/utils/http/`                       | 通用纯函数及基础设施工具。HTTP 请求封装、超时和通用错误处理放在 `http/` 下。                          |
 | `src/providers/`                                      | 应用级上下文、Ant Design 语言配置和主题 Token，入口为 `AppProviders.tsx` 和 `theme.ts`。              |
-| `src/config/`、`src/i18n/`                            | 应用配置与环境变量校验、国际化请求配置和多语言文案。                                                  |
+| `src/config/`、`src/i18n/`                            | 应用配置、国际化请求配置和多语言文案。                                                  |
 | `src/assets/`、`src/styles/`                          | 由源码导入的静态资源和共享样式。Tailwind 主题与全局基础样式入口保留在 `src/app/globals.css`。         |
 | `public/`                                             | 通过站点根路径直接访问的公开静态资源，禁止存放私密文件。                                              |
 | `config/`                                             | 工程辅助配置和自定义检查插件，如 Oxlint 插件封装。                                                    |
@@ -71,7 +71,7 @@
 - 默认用 `const`，需要重新赋值时用 `let`，禁止 `var`。优先使用模板字符串、参数默认值、解构、展开语法和简洁的箭头回调。需要动态 `this` 时保留普通函数。
 - 使用严格相等比较。仅在值为 `null` 或 `undefined` 时使用默认值的场景，优先用 `??`，保留合法的 `0`、空字符串和 `false`。可选链不能代替必填数据校验。
 - 用 `async/await` 表达异步流程，处理 Promise 拒绝和错误恢复。独立请求可用 `Promise.all` 并发，有先后依赖时顺序执行。避免用 `forEach(async ...)` 等待批量任务。
-- 保持 TypeScript 严格检查。禁止显式 `any`、非空断言和无依据的双重类型断言。外部输入先按 `unknown` 处理，通过类型守卫或 Zod 校验后再使用。
+- 保持 TypeScript 严格检查。禁止显式 `any`、非空断言和无依据的双重类型断言。TypeScript 负责静态类型约束。后端接口响应和用户输入先按 `unknown` 处理，通过 Zod 运行时校验后再使用。
 - 项目启用了 `noUncheckedIndexedAccess` 和 `exactOptionalPropertyTypes`。读取数组或字典后处理缺失值，按接口契约区分省略属性与显式传入 `undefined`。
 - 仅用于类型的导入使用 `import type`。跨目录引用可用指向 `src/` 的 `@/`，同目录优先相对路径。遵循现有导入分组，保留副作用导入的执行顺序。
 - 组件和类型使用 PascalCase，变量和函数使用 camelCase，自定义 Hook 以 `use` 开头。布尔变量表达明确判断，如 `isLoading`、`canEdit`。注释说明业务约束和设计原因。
@@ -100,8 +100,8 @@
 - 主题 Token 集中在 `src/providers/theme.ts`。优先使用 Token 和组件语义样式接口，避免依赖 antd 内部 DOM 层级、生成类名或全局强制覆盖。
 - Tailwind 主题及全局基础样式放在 `src/app/globals.css`。局部样式优先使用 CSS Modules，Less 使用 `*.module.less`。通过 `styles['home']` 访问时核对类名，现有声明无法检查具体拼写。
 - 使用语义化结构、可访问名称和可见焦点。弹窗检查键盘关闭与焦点恢复，表单错误与字段关联。检查窄屏、长文案、内容溢出及实际支持的主题，避免只靠颜色传递状态。
-- 新增文案同步维护 `src/i18n/messages.ts` 中的 `zh-CN` 与 `en-US`，保持消息键与插值参数一致。默认中文，调整 `APP_LOCALE` 后重启开发服务，路由不加语言前缀。
-- 服务端环境变量统一在 `src/config/env.ts` 中通过 Zod 校验。不要提交本地环境文件或将秘密值写入客户端可见的变量。
+- 使用中文命名空间，直接将中文原文传给 `t()`。在 `src/i18n/messages.ts` 中维护中文键与英文译文，保留相同的插值参数，中文资源由键生成。默认中文，调整 `APP_LOCALE` 后重启开发服务，路由不加语言前缀。
+- 默认环境由 Next.js 原生加载。显式指定 `APP_ENV` 时使用 POSIX Shell 选择环境文件，禁止使用 Node.js 脚本识别环境。确定的配置直接读取 `process.env`，必要时提供默认值。登录跳转、请求凭据在使用时校验。固定代理和图片地址直接使用，不在启动时额外校验。不要提交本地环境文件或将秘密值写入客户端可见的变量。
 
 ## 场景与工具选择指引
 
@@ -117,9 +117,9 @@
 | **表单处理**             | `react-hook-form`、`zod`         | 复杂表单用 react-hook-form 管理状态，用 Zod 定义校验规则。简单表单可用受控组件。                  |
 | **数据请求**             | `@tanstack/react-query`、`axios` | 客户端数据请求用 TanStack Query 管理缓存和状态，底层请求用 `src/utils/http/` 封装的 axios。       |
 | **状态管理**             | `zustand`                        | 跨页面共享的客户端状态（如用户信息、全局配置）。页面内状态优先用 Hook 和 URL 参数。               |
-| **国际化**               | `next-intl`                      | 所有用户可见文案。同步维护 `src/i18n/messages.ts` 中的中英文，消息键使用点分层级如 `user.login`。 |
+| **国际化**               | `next-intl`                      | 所有用户可见文案。用中文文案作为消息键，例如 `useTranslations('首页')` 和 `t('应用中心')`。 |
 | **日期时间**             | `dayjs`                          | 日期格式化、解析和计算。服务端返回 ISO 8601，前端按用户时区展示。                                 |
-| **数据校验**             | `zod`                            | 环境变量、API 响应、表单输入的运行时类型校验。与 TypeScript 类型保持同步。                         |
+| **数据校验**             | `zod`                            | 后端接口响应和用户输入的运行时校验。与 TypeScript 类型保持同步。                         |
 | **图标**                 | `@ant-design/icons`              | 业务图标优先使用 antd 内置图标库。自定义图标用 SVG 组件或 iconfont。                              |
 | **动画**                 | CSS Transitions、`framer-motion` | 简单过渡用 CSS。复杂动画序列、手势或物理效果可用 framer-motion（需先确认已安装）。               |
 | **虚拟滚动**             | `@tanstack/react-virtual`        | 长列表（>1000 项）性能优化。先确认性能瓶颈再引入。                                                 |

@@ -1,11 +1,8 @@
 import { getRequestConfig } from 'next-intl/server';
 
-import { env } from '@/config/env';
+import { getAppLocale, messages } from './messages';
 
-import { messages } from './messages';
-
-export default getRequestConfig(() => ({
-  locale: env.APP_LOCALE,
-  messages: messages[env.APP_LOCALE],
-  timeZone: 'UTC',
-}));
+export default getRequestConfig(() => {
+  const locale = getAppLocale();
+  return { locale, messages: messages[locale], timeZone: 'UTC' };
+});

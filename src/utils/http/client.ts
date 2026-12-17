@@ -3,7 +3,6 @@
  * 基于 fetch 封装的企业级 HTTP 请求客户端
  */
 
-import { env } from '@/config/env';
 import type {
   ApiResponse,
   FullOptions,
@@ -51,12 +50,21 @@ type Input = RequestConfig &
  */
 export class HttpClient {
   private static instance: HttpClient | undefined;
-  private baseURL: string;
+  private readonly baseURL: string;
+  private readonly trustedOrigins: string[];
 
   private constructor() {
-    // 浏览器用 NEXT_PUBLIC_API_BASE_URL，服务端用 API_BASE_URL
-    this.baseURL =
-      typeof window !== 'undefined' ? env.NEXT_PUBLIC_API_BASE_URL || '' : env.API_BASE_URL || '';
+    const browser = typeof window !== 'undefined';
+    const base = browser ? process.env['NEXT_PUBLIC_API_BASE_URL'] : process.env['API_BASE_URL'];
+    this.baseURL = base ?? '';
+    const origins = browser
+      ? process.env['NEXT_PUBLIC_TRUSTED_API_ORIGINS']
+      : process.env['TRUSTED_API_ORIGINS'];
+    this.trustedOrigins = (origins ?? '').split(',').flatMap((item) => {
+      const url = URL.parse(item.trim());
+      // 只接受完整的源，避免把带路径或凭据的地址扩大为整站授权。
+      return url && url.href === `${url.origin}/` ? [url.origin] : [];
+    });
   }
 
   /**
@@ -111,6 +119,8 @@ export class HttpClient {
         targetUrl,
         typeof window !== 'undefined' ? window.location.href : 'http://localhost',
       );
+      // 非 HTTP(S) 地址不能携带全局凭据。
+      if (target.protocol !== 'https:' && target.protocol !== 'http:') return false;
       const targetOrigin = target.origin;
 
       // 当前站点源（浏览器环境）
@@ -127,11 +137,7 @@ export class HttpClient {
       }
 
       // 配置的可信源列表
-      const trustedOrigins =
-        (typeof window !== 'undefined'
-          ? env.NEXT_PUBLIC_TRUSTED_API_ORIGINS
-          : env.TRUSTED_API_ORIGINS) ?? [];
-      return trustedOrigins.includes(targetOrigin);
+      return this.trustedOrigins.includes(targetOrigin);
     } catch {
       return false;
     }

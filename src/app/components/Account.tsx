@@ -18,7 +18,7 @@ export default function Account({
   sessionPath: string | undefined;
   logoutPath: string | undefined;
 }) {
-  const t = useTranslations('Home');
+  const t = useTranslations('首页');
   const [name, setName] = useState<string | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'leaving' | 'failed'>(
     sessionPath ? 'loading' : 'ready',
@@ -71,34 +71,34 @@ export default function Account({
       <div className={styles['account']}>
         <UserOutlined aria-hidden="true" />
         {status === 'loading' ? (
-          t('loading')
+          t('正在获取用户信息…')
         ) : status === 'error' ? (
           <>
-            <span role="alert">{t('unavailable')}</span>
+            <span role="alert">{t('用户信息加载失败')}</span>
             <Button
               onClick={() => {
                 setStatus('loading');
                 setAttempt((value) => value + 1);
               }}
             >
-              {t('retry')}
+              {t('重新加载')}
             </Button>
           </>
         ) : (
-          <span>{name ?? t('guest')}</span>
+          <span>{name ?? t('访客')}</span>
         )}
         {name && (
           // 不用 antd 的 loading：它要到下一帧才生效，
           // 失败后立即重试的点击会被吞掉
           <Button icon={status === 'leaving' ? <LoadingOutlined /> : undefined} onClick={signOut}>
-            {t('logout')}
+            {t('退出登录')}
           </Button>
         )}
-        {status === 'failed' && <span role="alert">{t('failed')}</span>}
+        {status === 'failed' && <span role="alert">{t('退出失败，请重试')}</span>}
       </div>
       <section className={styles['banner']}>
-        <h1>{t('title')}</h1>
-        <p>{name ? t('hello', { name }) : t('welcome')}</p>
+        <h1>{t('首页')}</h1>
+        <p>{name ? t('你好，{name}', { name }) : t('欢迎来到 Workbase')}</p>
       </section>
     </>
   );

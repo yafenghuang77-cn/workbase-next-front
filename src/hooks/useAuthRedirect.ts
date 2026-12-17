@@ -7,11 +7,13 @@
 
 import { useEffect, useRef } from 'react';
 
+import type { Route } from 'next';
 import { useRouter } from 'next/navigation';
 
 import { httpEvents } from '@/utils/http/events';
 import { changeRequestScope, getRequestScope } from '@/utils/http/scope';
 import { tokenManager } from '@/utils/http/token';
+import { isSitePath } from '@/utils/urls';
 
 /**
  * 认证跳转配置
@@ -53,7 +55,8 @@ export function useAuthRedirect(config?: AuthRedirectConfig) {
       }
 
       // 跳转到登录页
-      if (loginPath && window.location.pathname !== loginPath) router.replace(loginPath);
+      if (isSitePath(loginPath) && window.location.pathname !== loginPath)
+        router.replace(loginPath as Route);
     };
 
     httpEvents.onUnauthorized(handleUnauthorized);

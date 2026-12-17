@@ -5,7 +5,7 @@ import type { Metadata } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
 import { NextIntlClientProvider } from 'next-intl';
 
-import { env } from '@/config/env';
+import { getAppLocale } from '@/i18n/messages';
 import AppProviders from '@/providers/AppProviders';
 
 import './globals.css';
@@ -27,14 +27,16 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
     <html
-      lang={env.APP_LOCALE}
+      lang={getAppLocale()}
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
         <Suspense fallback={null}>
           <AntdRegistry>
             <NextIntlClientProvider>
-              <AppProviders loginPath={env.LOGIN_PATH}>{children}</AppProviders>
+              <AppProviders loginPath={process.env['LOGIN_PATH'] || undefined}>
+                {children}
+              </AppProviders>
             </NextIntlClientProvider>
           </AntdRegistry>
         </Suspense>
